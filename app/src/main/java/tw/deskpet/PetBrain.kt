@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY, LAND }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY, LAND, HOLD }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
@@ -67,6 +67,9 @@ class PetBrain(private val rnd: Random = Random.Default) {
     private var chuteTime = 0f
     private var chuteTalk = false     // 這次降落是鍵盤收起來的（會說話）
     private var glide = false         // 沒有重力：撐著傘飄回原位
+
+    /** 舉著手電筒：停在原地照著，不走也不掉 */
+    var torchHold = false; private set
 
     private var stateLen = 1f
     private var climbDir = -1f       // -1 往上爬、1 往下爬
@@ -176,6 +179,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
             }
             PetState.DIZZY -> if (stateTime > 1.5f) go(PetState.IDLE, idleLen(p))
             PetState.LAND -> if (stateTime > 0.8f) go(PetState.IDLE, idleLen(p))
+            PetState.HOLD -> { idleTotal = 0f; vx = 0f; vy = 0f }
             PetState.TYPING -> {
                 if (typingInterval > 0f) thinkTime = 0f else thinkTime += dt
             }
@@ -212,6 +216,8 @@ class PetBrain(private val rnd: Random = Random.Default) {
             }
         }
 
+        // 拿著手電筒：落地後就站好照著
+        if (torchHold && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP)) { vx = 0f; go(PetState.HOLD) }
         // 有重力時，停在半空中（例如剛關掉又打開重力、螢幕旋轉）就掉下去
         if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP || state == PetState.DIZZY || state == PetState.LAND) && y < maxY - 0.5f) {
             vx = 0f; vy = 0f; go(PetState.FALLING)
@@ -261,6 +267,22 @@ class PetBrain(private val rnd: Random = Random.Default) {
         go(PetState.FALLING)
         tilt = keep
         spinning = hypot(vx, vy) > 1600f * unit     // 用力甩：邊飛邊轉圈
+        // 拿著手電筒時拖到哪就停在哪照（甩出去的話落地後再站好）
+        if (torchHold && !spinning) { vx = 0f; vy = 0f; go(PetState.HOLD) }
+    }
+
+    /** 打開手電筒：停在現在的位置舉著 */
+    fun hold() {
+        torchHold = true
+        if (state == PetState.DRAGGED || state == PetState.TYPING || state == PetState.STANDBY) return
+        if (onWall()) { y = lastMaxY; facing = -wallSide }
+        vx = 0f; vy = 0f; hop = 0f; go(PetState.HOLD)
+    }
+
+    /** 關掉手電筒：恢復自由（有重力就掉下去，會開降落傘） */
+    fun unhold() {
+        torchHold = false
+        if (state == PetState.HOLD) { vx = 0f; vy = 0f; go(PetState.FALLING) }
     }
 
     /** 從牆上下來：有重力就鬆手掉下來，沒有就慢慢爬下來 */
@@ -305,7 +327,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
 
     /** 被點一下：醒來、開心跳一下 */
     fun poke() {
-        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY) return
+        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY || state == PetState.HOLD) return
         if (onWall()) { hangMode = 1; go(PetState.HANG, 2f); return }   // 在牆上：揮揮鉗子
         idleTotal = 0f; vx = 0f; go(PetState.HAPPY)
     }
@@ -327,6 +349,8 @@ class PetBrain(private val rnd: Random = Random.Default) {
             else -> Pose.IDLE_A
         }
         PetState.LAND -> Pose.PARA_LAND
+        // 剛打開時開心地舉高，之後慢慢眨眼站著照
+        PetState.HOLD -> if (stateTime < 1.4f) Pose.HAPPY else if (stateTime % 3f < 0.15f) Pose.IDLE_B else Pose.IDLE_A
         PetState.FALLING -> if (chute) Pose.PARA else if (struggling) { if ((stateTime / 0.1f).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B } else Pose.IDLE_A
         PetState.DIZZY -> Pose.DIZZY
         PetState.CLIMB -> if ((stateTime / 0.18f).toInt() % 2 == 0) Pose.CLIMB_A else Pose.CLIMB_B

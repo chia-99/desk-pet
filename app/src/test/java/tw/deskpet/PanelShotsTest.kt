@@ -120,6 +120,9 @@ class PanelShotsTest {
             Cell("揮鉗子", Pose.CLIMB_WAVE, facing = 1), Cell("打瞌睡", Pose.CLIMB_SLEEP, facing = 1), Cell("爬左牆", Pose.CLIMB_A, facing = -1),
             Cell("手電筒", d = Deco(torch = true)), Cell("手電筒（右）", d = Deco(torch = true), facing = 1),
             Cell("降落傘", Pose.PARA), Cell("往左飄", Pose.PARA, Deco(tilt = -12f)), Cell("往右飄", Pose.PARA, Deco(tilt = 12f)),
+            Cell("開燈 舉起", Pose.HAPPY, Deco(torch = true, torchT = 0.15f)), Cell("開燈 喀", Pose.HAPPY, Deco(torch = true, torchT = 0.4f)),
+            Cell("開燈 閃", Pose.HAPPY, Deco(torch = true, torchT = 0.54f)), Cell("開燈 亮！", Pose.HAPPY, Deco(torch = true, torchT = 1.1f)),
+            Cell("開燈 光芒", Pose.HAPPY, Deco(torch = true, torchT = 1.35f)), Cell("照著", Pose.IDLE_A, Deco(torch = true, torchT = 5f)),
             Cell("落地收傘", Pose.PARA_LAND), Cell("傘＋派對帽", Pose.PARA, Deco(hat = "party", board = "買牛奶")),
         )
         val px = 10f

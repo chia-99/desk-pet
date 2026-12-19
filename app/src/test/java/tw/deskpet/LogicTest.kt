@@ -251,6 +251,30 @@ class LogicTest {
         assertEquals(300f, b.x, 1f); assertEquals(900f, b.y, 1f)
     }
 
+    @Test fun torchHoldsAtWheelSpot() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 900f; y = 800f }
+        // 輪盤關掉時會放手，接著開燈
+        b.startDrag(); b.release(0f, 0f); b.hold()
+        repeat(60 * 10) { b.tick(1 / 60f, 1080f, 2000f, chuteP.copy(activity = 1f)) }
+        assertEquals(PetState.HOLD, b.state)
+        assertEquals(900f, b.x, 0.01f); assertEquals(800f, b.y, 0.01f)   // 不走也不掉
+        b.poke(); assertEquals(PetState.HOLD, b.state)
+        // 拖到別的地方：停在那裡繼續照
+        b.startDrag(); b.dragTo(300f, 500f); b.release(0f, 0f)
+        b.tick(1 / 60f, 1080f, 2000f, chuteP)
+        assertEquals(PetState.HOLD, b.state); assertEquals(500f, b.y, 0.01f)
+        // 用力甩出去：落地後再站好
+        b.startDrag(); b.release(3000f, 0f)
+        repeat(60 * 6) { b.tick(1 / 60f, 1080f, 2000f, chuteP) }
+        assertEquals(PetState.HOLD, b.state)
+        // 關燈：恢復自由，掉下去（開傘）
+        b.startDrag(); b.dragTo(300f, 500f); b.release(0f, 0f)
+        b.unhold()
+        assertEquals(PetState.FALLING, b.state)
+        repeat(30) { b.tick(1 / 60f, 1080f, 2000f, chuteP) }
+        assertTrue(b.chute)
+    }
+
     @Test fun newMenuItemsAppearForOldUsers() {
         val old = PetConfig(menu = "calc,water", menuKnown = PetConfig.LEGACY_MENU)
         assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE), old.menuItems())

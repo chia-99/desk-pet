@@ -27,6 +27,7 @@ data class Deco(
     val thought: Int = 0,            // 思考泡泡顆數 0–3
     val tilt: Float = 0f,            // 擺盪／旋轉角度（度）
     val torch: Boolean = false,      // 舉著手電筒
+    val torchT: Float = 99f,         // 手電筒打開幾秒了（播開燈動畫）
 )
 
 /** 畫出寵物：內建螃蟹或使用者自己的圖片，懸浮視窗和設定頁預覽共用 */
@@ -191,13 +192,46 @@ object PetPainter {
     )
     private val glowPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
 
-    /** 手電筒：舉在前面那隻鉗子上，燈頭發光（光不能畫出寵物視窗外，所以用光暈表示） */
-    private fun drawTorch(canvas: Canvas, left: Float, top: Float, px: Float, facing: Int) {
+    private val rayPaint by lazy { Paint() }
+    private val clickPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF444444.toInt(); typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER } }
+
+    /**
+     * 手電筒：舉在前面那隻鉗子上，燈頭發光（光不能畫出寵物視窗外，所以用光暈表示）。
+     * 開燈動畫 tt（秒）：0–0.35 舉起來 → 0.35「喀」按開關 → 0.5 閃兩下 → 0.9 亮起來、光芒四射 → 1.6 穩定
+     */
+    private fun drawTorch(canvas: Canvas, left: Float, top: Float, px: Float, facing: Int, tt: Float = 99f) {
         val cx = left + (if (facing < 0) 4f else GW - 4f) * px
-        val cy = top + 0.9f * px
-        glowPaint.shader = android.graphics.RadialGradient(cx, cy, 3.2f * px, intArrayOf(0xCCFFF59D.toInt(), 0x00FFF59D), null, android.graphics.Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, 3.2f * px, glowPaint)
-        CrabSprite.drawPixels(canvas, TORCH, 0, 2, left, top, px, ACC + mapOf('l' to 0xFFFFF9C4.toInt()), -facing, GW)
+        val rise = (1f - (tt / 0.35f).coerceIn(0f, 1f)).let { it * it } * 3f   // 從鉗子裡往上舉
+        val cy = top + (0.9f + rise) * px
+        val lit = tt >= 0.9f || tt in 0.5f..0.58f || tt in 0.68f..0.76f
+        if (lit) {
+            val r = 3.2f * when {
+                tt < 0.9f -> 0.55f
+                tt < 1.15f -> 0.55f + (tt - 0.9f) / 0.25f * 0.95f              // 一口氣亮起來
+                tt < 1.6f -> 1.5f - (tt - 1.15f) / 0.45f * 0.5f                // 再收回一般大小
+                else -> 1f + 0.04f * sin(tt * 3f)                               // 微微閃爍
+            }
+            glowPaint.shader = android.graphics.RadialGradient(cx, cy, r * px, intArrayOf(0xCCFFF59D.toInt(), 0x00FFF59D), null, android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawCircle(cx, cy, r * px, glowPaint)
+        }
+        if (tt in 0.9f..1.6f) {
+            // 八道像素光芒往外散開、慢慢變淡
+            val k = (tt - 0.9f) / 0.7f
+            rayPaint.color = Color.argb((255 * (1f - k)).toInt(), 255, 213, 79)
+            val d = (2.2f + k * 3.5f) * px; val s = px * 0.45f
+            for (i in 0 until 8) {
+                val a = i * PI / 4
+                val rx = cx + kotlin.math.cos(a).toFloat() * d; val ry = cy + sin(a).toFloat() * d
+                canvas.drawRect(rx - s, ry - s, rx + s, ry + s, rayPaint)
+            }
+        }
+        if (tt in 0.3f..0.65f) {
+            clickPaint.textSize = 2.2f * px
+            canvas.drawText("喀", cx - facing * 3.5f * px, cy + 2.5f * px, clickPaint)
+        }
+        canvas.save(); canvas.translate(0f, rise * px)
+        CrabSprite.drawPixels(canvas, TORCH, 0, 2, left, top, px, ACC + mapOf('l' to (if (lit) 0xFFFFF9C4 else 0xFF9E9E9E).toInt()), -facing, GW)
+        canvas.restore()
     }
 
     private fun drawAccessories(canvas: Canvas, pose: Pose, d: Deco, left: Float, top: Float, px: Float, facing: Int) {
@@ -221,7 +255,7 @@ object PetPainter {
         if (pose == Pose.PARA) CrabSprite.drawPixels(canvas, CHUTE, 0, 2, left, top, px, CHUTE_PAL, facing, GW)
         if (pose == Pose.PARA_LAND) CrabSprite.drawPixels(canvas, CHUTE_FOLD, 3, 10, left, top, px, CHUTE_PAL, facing, GW)
         if (d.thought > 0) drawThought(canvas, d.thought, left, top, px, facing)
-        if (d.torch && !sleep) drawTorch(canvas, left, top, px, facing)
+        if (d.torch && !sleep) drawTorch(canvas, left, top, px, facing, d.torchT)
     }
 
     private val thoughtFill by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE } }
