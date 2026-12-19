@@ -47,8 +47,6 @@ data class PetConfig(
     val wakeDouble: Boolean = true,   // true：雙擊喚醒；false：單擊喚醒
     val standbyPass: Boolean = false, // 待機時點擊穿透
     val autoStandby: Int = 0,         // 閒置幾分鐘自動待機，0 = 關閉
-    val edgeHide: Boolean = true,     // 甩到邊緣會躲起來
-    val edgeOut: Int = 0,             // 躲幾分鐘後自己出來，0 = 不會
     // 功能輪盤
     val menu: String = MenuItem.entries.joinToString(",") { it.id },
     val zoneRight: Boolean = true,
@@ -106,7 +104,7 @@ data class PetConfig(
         "sleepAfter" to sleepAfter, "sleepLen" to sleepLen,
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
         "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble, "standbyPass" to standbyPass,
-        "autoStandby" to autoStandby, "edgeHide" to edgeHide, "edgeOut" to edgeOut,
+        "autoStandby" to autoStandby,
         "menu" to menu, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
         "quiet" to quiet, "quietStart" to quietStart, "quietEnd" to quietEnd,
@@ -147,7 +145,7 @@ data class PetConfig(
                 sleepAfter = get("sleepAfter"), sleepLen = get("sleepLen"),
                 tap = get("tap"), doubleTap = get("doubleTap"), longPress = get("longPress"), canDrag = get("canDrag"),
                 standbyAlpha = get("standbyAlpha"), wakeDouble = get("wakeDouble"), standbyPass = get("standbyPass"),
-                autoStandby = get("autoStandby"), edgeHide = get("edgeHide"), edgeOut = get("edgeOut"),
+                autoStandby = get("autoStandby"),
                 menu = get("menu"), zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"),
                 typingDodge = get("typingDodge"), kbRight = get("kbRight"), kbScale = get("kbScale"), typeAnim = get("typeAnim"), thinkAnim = get("thinkAnim"),
                 quiet = get("quiet"), quietStart = get("quietStart"), quietEnd = get("quietEnd"),

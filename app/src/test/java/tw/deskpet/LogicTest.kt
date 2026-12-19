@@ -83,7 +83,7 @@ class LogicTest {
         assertEquals(setOf(1, 2, 3), dots)
     }
 
-    @Test fun standbyAndHide() {
+    @Test fun standby() {
         val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 300f; y = 1945f }
         val p = PetBrain.Params(200f, 0.5f, gravity = true, sleepy = true, chatty = false)
         b.standby()
@@ -91,10 +91,5 @@ class LogicTest {
         assertEquals(PetState.STANDBY, b.state); assertEquals(300f, b.x, 0.01f)
         b.poke(); assertEquals(PetState.STANDBY, b.state)   // 點一下不會醒
         b.wake(); assertEquals(PetState.HAPPY, b.state)
-        b.hide(1, 1080f)
-        repeat(300) { b.tick(1 / 60f, 1080f, 2000f, p) }
-        assertEquals(PetState.HIDDEN, b.state); assertEquals(1040f, b.x, 0.01f)
-        b.comeOut(1080f)
-        assertEquals(1000f, b.x, 0.01f)
     }
 }

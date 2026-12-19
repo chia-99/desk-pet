@@ -103,10 +103,14 @@ fun PixelButton(
  * 像素風功能輪盤：全螢幕半透明背景，按鈕以扇形排在寵物旁邊，一顆一顆彈出來。
  * @param cx, cy 寵物中心（dp）；fanLeft = 往左展開（寵物在右半邊時）
  */
+/** 輪盤半徑 */
+fun wheelRadius(n: Int): Dp = maxOf(118, 27 * (n - 1)).dp
+
+
 @Composable
 fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit, dark: Boolean = false, fanLeft: Boolean = true) {
     val n = items.size
-    val radius = maxOf(118, 27 * (n - 1)).dp
+    val radius = wheelRadius(n)
     val anims = remember(n) { List(n + 1) { Animatable(0f) } }
     LaunchedEffect(n) {
         anims.forEach { a ->

@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, HIDDEN }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
@@ -24,8 +24,6 @@ class PetBrain(private val rnd: Random = Random.Default) {
         val sleepLen: Float = 30f,
         val night: Boolean = false, // 晚上：很快就睡、睡很久
         val chatRate: Float = 1f,   // 說話頻率倍數
-        val edgeHide: Boolean = false,
-        val edgeOut: Float = 0f,    // 躲幾秒後自己出來，0 = 不會
     )
 
     var x = 0f; var y = 0f
@@ -42,8 +40,6 @@ class PetBrain(private val rnd: Random = Random.Default) {
     var typingInterval = 0f
     /** 停下來思考了幾秒 */
     var thinkTime = 0f; private set
-    /** 躲在哪一邊：-1 左、1 右 */
-    var hideSide = 1; private set
 
     private var stateLen = 1f
     private var idleTotal = 0f
@@ -101,20 +97,11 @@ class PetBrain(private val rnd: Random = Random.Default) {
             PetState.TYPING -> {
                 if (typingInterval > 0f) thinkTime = 0f else thinkTime += dt
             }
-            PetState.HIDDEN -> {
-                x = if (hideSide < 0) -w * 0.5f else screenW - w * 0.5f
-                y = y.coerceIn(0f, maxY)
-                if (p.edgeOut > 0f && stateTime > p.edgeOut) comeOut(screenW)
-            }
             PetState.FALLING -> {
                 if (p.gravity) vy += p.g * dt
                 else { val k = exp(-4f * dt); vx *= k; vy *= k }
                 x += vx * dt
                 y += vy * dt
-                // 用力甩到牆上就躲起來
-                if (p.edgeHide && (x < 0f || x > maxX) && abs(vx) > 1500f) {
-                    hide(if (x < 0f) -1 else 1, screenW); return
-                }
                 if (x < 0f) { x = 0f; vx = -vx * 0.5f }
                 if (x > maxX) { x = maxX; vx = -vx * 0.5f }
                 if (y < 0f) { y = 0f; vy = -vy * 0.3f }
@@ -132,7 +119,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP) && y < maxY - 0.5f) {
             vx = 0f; vy = 0f; go(PetState.FALLING)
         }
-        if (state != PetState.DRAGGED && state != PetState.TYPING && state != PetState.HIDDEN) {
+        if (state != PetState.DRAGGED && state != PetState.TYPING) {
             x = x.coerceIn(0f, maxX)
             y = y.coerceIn(0f, maxY)
         }
@@ -163,19 +150,6 @@ class PetBrain(private val rnd: Random = Random.Default) {
     fun standby() { vx = 0f; vy = 0f; hop = 0f; go(PetState.STANDBY) }
     fun wake() { if (state == PetState.STANDBY) { idleTotal = 0f; go(PetState.HAPPY) } }
 
-    /** 躲到邊緣，只露出一半 */
-    fun hide(side: Int, screenW: Float) {
-        hideSide = side; facing = -side; vx = 0f; vy = 0f
-        x = if (side < 0) -w * 0.5f else screenW - w * 0.5f
-        go(PetState.HIDDEN)
-    }
-    fun comeOut(screenW: Float) {
-        if (state != PetState.HIDDEN) return
-        x = if (hideSide < 0) 0f else screenW - w
-        idleTotal = 0f
-        go(PetState.HAPPY)
-    }
-
     /** 從螢幕邊緣外面走回來（全螢幕結束時） */
     fun enterFrom(side: Int, screenW: Float, p: Params) {
         x = if (side < 0) -w else screenW
@@ -185,7 +159,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
 
     /** 被點一下：醒來、開心跳一下 */
     fun poke() {
-        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.HIDDEN) return
+        if (state == PetState.TYPING || state == PetState.STANDBY) return
         idleTotal = 0f; vx = 0f; go(PetState.HAPPY)
     }
 
@@ -199,7 +173,6 @@ class PetBrain(private val rnd: Random = Random.Default) {
         PetState.HAPPY -> Pose.HAPPY
         PetState.DRAGGED -> if ((stateTime / 0.12f).toInt() % 2 == 0) Pose.HAPPY else Pose.IDLE_A
         PetState.FALLING -> Pose.IDLE_A
-        PetState.HIDDEN -> if (stateTime % 3f < 0.15f) Pose.IDLE_A else Pose.IDLE_B   // 偶爾眨眼
         PetState.TYPING -> when {
             typingInterval > 0f -> if ((stateTime / typingInterval).toInt() % 2 == 1) Pose.TYPE_B else Pose.TYPE_A
             else -> Pose.THINK
