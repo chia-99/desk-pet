@@ -106,9 +106,6 @@ fun PixelButton(
 /** 輪盤半徑 */
 fun wheelRadius(n: Int): Dp = maxOf(118, 27 * (n - 1)).dp
 
-/** 輪盤從中心往上下、往側邊各會伸出多遠（含按鈕大小與彈出時的餘裕），用來決定放得下的位置 */
-fun wheelReachV(n: Int): Dp = wheelRadius(n) + 26.dp + 14.dp
-fun wheelReachH(n: Int): Dp = wheelRadius(n) + 31.dp + 10.dp
 
 @Composable
 fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit, dark: Boolean = false, fanLeft: Boolean = true) {

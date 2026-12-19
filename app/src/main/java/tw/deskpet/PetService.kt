@@ -216,11 +216,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     // ---- 螢幕範圍 ----
-    private fun statusBarHeight(): Float {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id).toFloat() else 24 * density
-    }
-
     private fun screenSize(): Pair<Float, Float> {
         return if (Build.VERSION.SDK_INT >= 30) {
             val m = wm.currentWindowMetrics
@@ -406,7 +401,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             touched()
             when (a) {
                 GestureAction.TALK -> { brain.poke(); PetData.poked(this@PetService); say(tapLine()) }
-                GestureAction.MENU -> openWheel(this, fromZone = false)
+                GestureAction.MENU -> openWheel(this)
                 GestureAction.DECIDE -> {
                     val r = PetData.drawFromCurrent(this@PetService)
                     brain.poke(); say(if (r != null) "就決定是…$r！" else "清單是空的耶")
@@ -540,7 +535,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun onDragEnd(pet: Pet): Boolean {
         val hit = zone != null && inZone(pet)
         hideZone()
-        if (hit) { openWheel(pet, fromZone = true); return true }
+        if (hit) { openWheel(pet); return true }
         return false
     }
 
@@ -549,29 +544,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var wheelOwner: OverlayOwner? = null
     private var wheelPet: Pet? = null
 
-    private fun openWheel(pet: Pet, fromZone: Boolean) {
+    private fun openWheel(pet: Pet) {
         closeWheel()
         val items = cfg.menuItems()
         if (items.isEmpty()) { pet.say("輪盤是空的，到設定裡挑幾個功能吧"); return }
         val (sw, _) = screenSize()
         val b = pet.brain
         b.startDrag()
-        if (fromZone) {
-            val (cx, cy) = zoneCenter()
-            b.dragTo(if (cfg.zoneRight) cx - b.w * 0.75f else cx - b.w * 0.25f, cy - b.h * 0.6f)
-        }
-        else {
-            // 雙擊等從原地打開：寵物先跳到輪盤整圈放得下的地方，關掉後再掉回去
-            val (_, sh) = screenSize()
-            val top = statusBarHeight() + wheelReachV(items.size).value * density
-            val bottom = sh - wheelReachV(items.size).value * density
-            val reachH = wheelReachH(items.size).value * density
-            val cx = b.x + b.w / 2
-            val cy = b.y + b.h * 0.6f
-            val nx = if (cx > sw / 2) cx.coerceAtLeast(reachH) else cx.coerceAtMost(sw - reachH)
-            val ny = if (top <= bottom) cy.coerceIn(top, bottom) else sh / 2
-            if (nx != cx || ny != cy) b.dragTo(nx - b.w / 2, ny - b.h * 0.6f)
-        }
+        // 不管是丟進圓圈還是雙擊，都跳到選單區圓圈的位置再展開，整圈都在畫面裡
+        val (cx, cy) = zoneCenter()
+        b.dragTo(if (cfg.zoneRight) cx - b.w * 0.75f else cx - b.w * 0.25f, cy - b.h * 0.6f)
         val owner = OverlayOwner()
         val pcx = (b.x + b.w / 2) / density
         val pcy = (b.y + b.h * 0.6f) / density
