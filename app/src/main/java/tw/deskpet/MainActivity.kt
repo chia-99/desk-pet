@@ -26,6 +26,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,7 +102,7 @@ private fun importImage(ctx: Context, uri: Uri): Boolean = runCatching {
 enum class Page(val icon: String, val title: String, val desc: String) {
     LOOK("🎨", "外觀", "角色、顏色、大小、配件、泡泡樣式"),
     BEHAVE("🦀", "行為", "速度、活潑度、重力、睡覺時間"),
-    GESTURE("👆", "互動與手勢", "單擊／雙擊／長按、待機模式、躲到邊緣"),
+    GESTURE("👆", "互動與手勢", "單擊／雙擊／長按、待機模式"),
     MENU("🎡", "功能輪盤", "選單區位置與大小、項目與順序、決定清單"),
     KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、打字／思考動畫"),
     NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
@@ -119,6 +120,9 @@ fun SettingsApp(
     askOverlay: () -> Unit = {}, openA11y: () -> Unit = {}, startPage: Page? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(startPage) }
+    // 首頁有自己的捲動位置，從分類頁返回時停在原本的地方；分類頁每次都從頂端開始
+    val homeScroll = rememberScrollState()
+    val pageScroll = remember(page) { ScrollState(0) }
     BackHandler(page != null) { page = null }
     Scaffold(topBar = {
         TopAppBar(
@@ -127,7 +131,7 @@ fun SettingsApp(
         )
     }) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.padding(pad).fillMaxSize().verticalScroll(if (page == null) homeScroll else pageScroll).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (page) {
@@ -191,7 +195,6 @@ private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, o
             }
         }
     }
-    Hint("玩法：點一下牠會說話；拖到圓圈或雙擊打開功能輪盤；長按進入待機；甩到邊緣會躲起來。手勢都能在「互動與手勢」裡改。")
 }
 
 /** 設定頁頂端的即時預覽，會輪流播放各種動作 */
@@ -405,10 +408,6 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("待機時點擊穿透", cfg.standbyPass, "點牠會點到底下的 App；要從通知列的「叫醒」喚醒") { update(cfg.copy(standbyPass = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
-    Group("躲到邊緣") {
-        SwitchRow("甩到左右邊緣會躲起來", cfg.edgeHide, "只露出一半偷看，點一下就出來") { update(cfg.copy(edgeHide = it)) }
-        if (cfg.edgeHide) IntSlider("躲多久自己出來", cfg.edgeOut, 0..60, step = 5, show = { if (it == 0) "不會自己出來" else "$it 分" }) { update(cfg.copy(edgeOut = it)) }
-    }
 }
 
 @Composable
@@ -550,7 +549,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
     }
     Group("關於") {
-        Text("桌寵 v1.2")
+        Text("桌寵 v1.2.1")
     }
 }
 

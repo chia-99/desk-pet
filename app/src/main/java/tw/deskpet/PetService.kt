@@ -216,6 +216,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     // ---- 螢幕範圍 ----
+    private fun statusBarHeight(): Float {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id).toFloat() else 24 * density
+    }
+
     private fun screenSize(): Pair<Float, Float> {
         return if (Build.VERSION.SDK_INT >= 30) {
             val m = wm.currentWindowMetrics
@@ -244,8 +249,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             sleepLen = cfg.sleepLen.toFloat(),
             night = nightNow(),
             chatRate = listOf(0.4f, 1f, 2.2f)[cfg.chatFreq.coerceIn(0, 2)],
-            edgeHide = cfg.edgeHide,
-            edgeOut = cfg.edgeOut * 60f,
         )
     }
 
@@ -282,7 +285,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             hiddenForFullscreen = fs
             pets.forEachIndexed { i, pet ->
                 pet.setShown(!fs)
-                if (!fs && pet.brain.state != PetState.STANDBY && pet.brain.state != PetState.HIDDEN) {
+                if (!fs && pet.brain.state != PetState.STANDBY) {
                     pet.brain.enterFrom(if (i % 2 == 0) 1 else -1, sw, p)
                 }
             }
@@ -369,12 +372,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         fun standby() { brain.standby(); bubble.visibility = View.GONE; applyConfig() }
 
-        /** 從待機或躲藏中叫出來 */
+        /** 從待機中叫出來 */
         fun wakeUp() {
             val (sw, _) = screenSize()
             when (brain.state) {
                 PetState.STANDBY -> { brain.wake(); applyConfig(); say("我醒啦！") }
-                PetState.HIDDEN -> brain.comeOut(sw)
                 else -> Unit
             }
             touched()
@@ -429,7 +431,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 (st == PetState.IDLE || st == PetState.SLEEP || st == PetState.WALK)) standby()
 
             // ---- 打字避讓 ----
-            val wantType = kbTop > 0 && st != PetState.DRAGGED && st != PetState.STANDBY && st != PetState.HIDDEN
+            val wantType = kbTop > 0 && st != PetState.DRAGGED && st != PetState.STANDBY
             val wantScale = if (wantType) cfg.kbScale / 100f else 1f
             if (wantScale != scale) { scale = wantScale; applyConfig() }
             if (wantType) {
@@ -449,7 +451,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             deco = d.copy(thought = brain.thoughtDots())
             if (brain.talkRequest) {
                 brain.talkRequest = false
-                if (brain.state != PetState.STANDBY && brain.state != PetState.HIDDEN) chatter()?.let { say(it) }
+                if (brain.state != PetState.STANDBY) chatter()?.let { say(it) }
             }
 
             lp.x = brain.x.toInt()
@@ -534,18 +536,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun onDragStart(pet: Pet) { if (cfg.menuItems().isNotEmpty()) showZone() }
     private fun onDragMove(pet: Pet) { zone?.hot = inZone(pet) }
-    /** 放開時：在選單區裡就打開輪盤；貼著左右邊緣就躲起來。回傳 true 表示已處理 */
+    /** 放開時：在選單區裡就打開輪盤。回傳 true 表示已處理 */
     private fun onDragEnd(pet: Pet): Boolean {
         val hit = zone != null && inZone(pet)
         hideZone()
         if (hit) { openWheel(pet, fromZone = true); return true }
-        if (cfg.edgeHide) {
-            val (sw, _) = screenSize()
-            val c = pet.brain.x + pet.brain.w / 2
-            val edge = pet.brain.w * 0.3f
-            if (c < edge) { pet.brain.hide(-1, sw); return true }
-            if (c > sw - edge) { pet.brain.hide(1, sw); return true }
-        }
         return false
     }
 
@@ -564,6 +559,18 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (fromZone) {
             val (cx, cy) = zoneCenter()
             b.dragTo(if (cfg.zoneRight) cx - b.w * 0.75f else cx - b.w * 0.25f, cy - b.h * 0.6f)
+        }
+        else {
+            // 雙擊等從原地打開：寵物先跳到輪盤整圈放得下的地方，關掉後再掉回去
+            val (_, sh) = screenSize()
+            val top = statusBarHeight() + wheelReachV(items.size).value * density
+            val bottom = sh - wheelReachV(items.size).value * density
+            val reachH = wheelReachH(items.size).value * density
+            val cx = b.x + b.w / 2
+            val cy = b.y + b.h * 0.6f
+            val nx = if (cx > sw / 2) cx.coerceAtLeast(reachH) else cx.coerceAtMost(sw - reachH)
+            val ny = if (top <= bottom) cy.coerceIn(top, bottom) else sh / 2
+            if (nx != cx || ny != cy) b.dragTo(nx - b.w / 2, ny - b.h * 0.6f)
         }
         val owner = OverlayOwner()
         val pcx = (b.x + b.w / 2) / density
@@ -648,7 +655,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         private fun onSingle() {
             when (pet.brain.state) {
                 PetState.STANDBY -> if (!cfg.wakeDouble) pet.wakeUp()
-                PetState.HIDDEN -> pet.wakeUp()
                 PetState.TYPING -> Unit
                 else -> pet.perform(GestureAction.of(cfg.tap))
             }
@@ -656,7 +662,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         private fun onDouble() {
             when (pet.brain.state) {
-                PetState.STANDBY, PetState.HIDDEN -> pet.wakeUp()
+                PetState.STANDBY -> pet.wakeUp()
                 PetState.TYPING -> Unit
                 else -> pet.perform(GestureAction.of(cfg.doubleTap))
             }
@@ -664,7 +670,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         private fun onLong() {
             val s = pet.brain.state
-            if (s == PetState.STANDBY || s == PetState.HIDDEN || s == PetState.TYPING) return
+            if (s == PetState.STANDBY || s == PetState.TYPING) return
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             pet.perform(GestureAction.of(cfg.longPress))
         }
@@ -672,7 +678,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         /** 需不需要等等看是不是雙擊 */
         private fun waitForDouble(): Boolean = when (pet.brain.state) {
             PetState.STANDBY -> cfg.wakeDouble
-            PetState.HIDDEN, PetState.TYPING -> false
+            PetState.TYPING -> false
             else -> GestureAction.of(cfg.doubleTap) != GestureAction.NONE
         }
 

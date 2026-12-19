@@ -43,15 +43,23 @@ class KeyboardWatcher : AccessibilityService() {
 
     override fun onServiceConnected() { handler.post(poll) }
 
+    /** 鍵盤視窗的 id，用來認出「鍵盤本身在動」的事件 */
+    @Volatile private var imeWindowId = -1
+
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
-        if (e.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
-            synchronized(typeTimes) { typeTimes.addLast(System.currentTimeMillis()) }
+        val typing = when (e.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> keyboardTop > 0
+            // 注音、倉頡組字時輸入框不會變，但按鍵和候選字列會動
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_CLICKED ->
+                imeWindowId != -1 && e.windowId == imeWindowId
+            else -> { check(); false }
         }
-        check()
+        if (typing) synchronized(typeTimes) { typeTimes.addLast(System.currentTimeMillis()) }
     }
 
     private fun check() {
         var top = -1
+        var ime = -1
         var statusBar = false
         var appWindow = false
         runCatching {
@@ -59,7 +67,7 @@ class KeyboardWatcher : AccessibilityService() {
             for (w in windows) {
                 val r = Rect(); w.getBoundsInScreen(r)
                 when (w.type) {
-                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> if (r.height() > 0) top = r.top
+                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> if (r.height() > 0) { top = r.top; ime = w.id }
                     AccessibilityWindowInfo.TYPE_APPLICATION -> if (r.height() > 0) appWindow = true
                     AccessibilityWindowInfo.TYPE_SYSTEM -> {
                         // 狀態列：系統介面、貼在最上面、很矮
@@ -72,6 +80,7 @@ class KeyboardWatcher : AccessibilityService() {
             }
         }
         keyboardTop = top
+        imeWindowId = ime
         fullscreen = appWindow && !statusBar
     }
 
