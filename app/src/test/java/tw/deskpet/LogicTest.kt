@@ -1,5 +1,7 @@
 package tw.deskpet
 
+import kotlin.math.abs
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -91,5 +93,87 @@ class LogicTest {
         assertEquals(PetState.STANDBY, b.state); assertEquals(300f, b.x, 0.01f)
         b.poke(); assertEquals(PetState.STANDBY, b.state)   // 點一下不會醒
         b.wake(); assertEquals(PetState.HAPPY, b.state)
+    }
+
+    private val climbP = PetBrain.Params(200f, 1f, gravity = true, sleepy = false, chatty = false, climb = true, climbChance = 1f, topY = 200f)
+
+    @Test fun climbsWallHangsAndComesDown() {
+        val b = PetBrain(Random(3)).apply { w = 80f; h = 55f; x = 500f; y = 1945f }
+        var t = 0
+        while (b.state != PetState.CLIMB && t < 60 * 60) { b.tick(1 / 60f, 1080f, 2000f, climbP); t++ }
+        assertEquals(PetState.CLIMB, b.state)
+        val side = b.wallSide
+        assertEquals(if (side > 0) 1000f else 0f, b.x, 0.01f)
+        assertTrue(b.pose().onWall)
+        while (b.state == PetState.CLIMB) b.tick(1 / 60f, 1080f, 2000f, climbP)
+        assertEquals(PetState.HANG, b.state)
+        assertTrue(b.y in 200f..1945f - 55f * 1.5f)
+        repeat(120) { b.tick(1 / 60f, 1080f, 2000f, climbP) }
+        assertTrue(b.pose().onWall)
+        b.poke()                                  // 點牠：揮鉗子
+        assertEquals(1, b.hangMode)
+        repeat(60 * 20) { b.tick(1 / 60f, 1080f, 2000f, climbP) }
+        assertTrue(b.y > 1900f)                   // 有重力：鬆手掉回地上
+        assertTrue(!b.pose().onWall)
+    }
+
+    @Test fun climbsDownWithoutGravity() {
+        val p = climbP.copy(gravity = false)
+        val b = PetBrain(Random(5)).apply { w = 80f; h = 55f; x = 500f; y = 1945f }
+        var t = 0
+        while (b.state != PetState.HANG && t < 60 * 120) { b.tick(1 / 60f, 1080f, 2000f, p); t++ }
+        assertEquals(PetState.HANG, b.state)
+        b.leaveWall(gravity = false)
+        assertEquals(PetState.CLIMB, b.state)
+        repeat(60 * 30) { if (b.state == PetState.CLIMB) b.tick(1 / 60f, 1080f, 2000f, p) }
+        assertEquals(1945f, b.y, 0.5f)
+    }
+
+    @Test fun noClimbWhenOff() {
+        val b = PetBrain(Random(3)).apply { w = 80f; h = 55f; x = 500f; y = 1945f }
+        repeat(60 * 120) { b.tick(1 / 60f, 1080f, 2000f, climbP.copy(climb = false)); assertTrue(b.state != PetState.CLIMB) }
+    }
+
+    @Test fun dangleSwingsAgainstDrag() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 500f }
+        val p = climbP
+        b.startDrag()
+        assertTrue(b.pose() == Pose.DANGLE_A || b.pose() == Pose.DANGLE_B)
+        repeat(20) { b.dragTo(b.x - 15f, 500f); b.tick(1 / 60f, 1080f, 2000f, p) }
+        assertTrue("往左拖身體往右擺（逆時針）", b.tilt < -10f)
+        repeat(20) { b.dragTo(b.x + 15f, 500f); b.tick(1 / 60f, 1080f, 2000f, p) }
+        assertTrue(b.tilt > 10f)
+    }
+
+    @Test fun hardThrowMakesDizzy() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 500f }
+        b.startDrag(); b.release(3500f, -200f)
+        var sawSpin = false
+        repeat(60 * 5) { b.tick(1 / 60f, 1080f, 2000f, climbP); if (abs(b.tilt) > 90f) sawSpin = true; if (b.state == PetState.DIZZY) return@repeat }
+        assertTrue(sawSpin)
+        var dizzy = false
+        val b2 = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 500f }
+        b2.startDrag(); b2.release(3500f, -200f)
+        repeat(60 * 5) { b2.tick(1 / 60f, 1080f, 2000f, climbP); if (b2.state == PetState.DIZZY) { dizzy = true; assertEquals(Pose.DIZZY, b2.pose()) } }
+        assertTrue(dizzy)
+        // 輕輕放下不會暈
+        val b3 = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 1800f }
+        b3.startDrag(); b3.release(0f, 0f)
+        repeat(60 * 3) { b3.tick(1 / 60f, 1080f, 2000f, climbP); assertTrue(b3.state != PetState.DIZZY) }
+    }
+
+    @Test fun wheelHitFindsSlot() {
+        for (n in listOf(3, 7, 9)) for (left in listOf(true, false)) for (i in 0 until n) {
+            val (x, y) = wheelSlot(i, n, left)
+            assertEquals(i, wheelHit(x + 10f, y - 8f, n, left))
+        }
+        assertEquals(-1, wheelHit(0f, 0f, 9, true))     // 寵物本身（中間）不是按鈕
+    }
+
+    @Test fun newMenuItemsAppearForOldUsers() {
+        val old = PetConfig(menu = "calc,water", menuKnown = PetConfig.LEGACY_MENU)
+        assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE), old.menuItems())
+        val saved = old.withMenu(listOf(MenuItem.CALC))
+        assertEquals(listOf(MenuItem.CALC), saved.menuItems())   // 自己拿掉的不會又跑回來
     }
 }

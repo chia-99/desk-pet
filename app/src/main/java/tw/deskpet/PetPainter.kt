@@ -25,6 +25,8 @@ data class Deco(
     val boardColor: Int = Color.WHITE,
     val thirsty: Boolean = false,    // 口渴時顏色變淡
     val thought: Int = 0,            // 思考泡泡顆數 0–3
+    val tilt: Float = 0f,            // 擺盪／旋轉角度（度）
+    val torch: Boolean = false,      // 舉著手電筒
 )
 
 /** 畫出寵物：內建螃蟹或使用者自己的圖片，懸浮視窗和設定頁預覽共用 */
@@ -87,6 +89,11 @@ object PetPainter {
             val left = (w - px * CW) / 2
             val top = h - px * CH
             canvas.save()
+            if (pose.onWall) {
+                // 自訂圖片爬牆：整張轉 90°，貼著牆
+                val cx = w / 2; val cy = top + HEADROOM * px + (CH - HEADROOM) * px / 2
+                canvas.rotate(if (facing > 0) -90f else 90f, cx, cy)
+            } else if (deco.tilt != 0f) canvas.rotate(deco.tilt, w / 2, top + HEADROOM * px)
             canvas.translate(left, top + HEADROOM * px)
             drawCustom(canvas, custom, pose, CW * px, (CH - HEADROOM) * px, facing, t)
             canvas.restore()
@@ -96,9 +103,78 @@ object PetPainter {
             val left = (w - px * GW) / 2
             val top = h - px * GH
             val body = if (deco.thirsty) thirstyColor(cfg.color) else cfg.color
+            if (pose.onWall) {
+                drawOnWall(canvas, pose, w, top, px, body, facing)
+                return
+            }
+            canvas.save()
+            // 拎著時以頭頂為支點擺盪；甩出去時繞身體中心轉
+            if (deco.tilt != 0f) {
+                // 轉的時候稍微縮小，不要被視窗邊緣切掉
+                val pvx = left + 10 * px; val pvy = top + (if (abs(deco.tilt) > 40f) 9.5f else 5f) * px
+                val a = Math.toRadians(deco.tilt.toDouble())
+                val sc = 1f / (abs(kotlin.math.cos(a)) + abs(sin(a)) * 0.75).toFloat().coerceAtLeast(1f)
+                canvas.rotate(deco.tilt, pvx, pvy)
+                canvas.scale(sc, sc, pvx, pvy)
+            }
             CrabSprite.draw(canvas, pose, left + 2 * px, top + HEADROOM * px, px, body, facing)
             drawAccessories(canvas, pose, deco, left, top, px, facing)
+            if (pose == Pose.DIZZY) drawStars(canvas, left, top, px, t)
+            canvas.restore()
         }
+    }
+
+    /**
+     * 爬牆：整隻轉 90°、腳貼著牆。轉完是 11 寬 × 16 高，縮成 15 格高才放得進外框。
+     * facing = 1 在右牆（腳朝右），-1 在左牆（腳朝左）
+     */
+    private fun drawOnWall(canvas: Canvas, pose: Pose, w: Float, top: Float, px: Float, body: Int, facing: Int) {
+        val s = px * GH / CrabSprite.W
+        val cx = if (facing > 0) w - CrabSprite.H * s / 2 else CrabSprite.H * s / 2
+        val cy = top + GH * px / 2
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(if (facing > 0) -90f else 90f)
+        CrabSprite.draw(canvas, pose, -CrabSprite.W * s / 2, -CrabSprite.H * s / 2, s, body, 1)
+        canvas.restore()
+        if (pose == Pose.CLIMB_SLEEP) {
+            zPaint.textSize = 3f * px
+            canvas.drawText("z", cx - facing * 6f * px, top + 3f * px, zPaint)
+        }
+    }
+
+    private val zPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5B6EE1.toInt(); typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER } }
+    private val starPaint by lazy { Paint().apply { color = 0xFFF5C518.toInt() } }
+
+    /** 頭暈：三顆像素星星繞著頭轉 */
+    private fun drawStars(canvas: Canvas, left: Float, top: Float, px: Float, t: Float) {
+        val p = px * 0.8f
+        for (k in 0 until 3) {
+            val a = t * 5f + k * 2.094f
+            val x = left + (10f + 4.5f * kotlin.math.cos(a)) * px
+            val y = top + (3.2f + 1.2f * sin(a)) * px
+            canvas.drawRect(x - p / 2, y - p * 1.5f, x + p / 2, y + p * 1.5f, starPaint)
+            canvas.drawRect(x - p * 1.5f, y - p / 2, x + p * 1.5f, y + p / 2, starPaint)
+        }
+    }
+
+    /** 直立的手電筒：上面是燈頭，握把插在前面那隻鉗子裡 */
+    private val TORCH = listOf(
+        ".ll.",
+        "SllS",
+        ".SS.",
+        ".SS.",
+        ".SS.",
+    )
+    private val glowPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
+
+    /** 手電筒：舉在前面那隻鉗子上，燈頭發光（光不能畫出寵物視窗外，所以用光暈表示） */
+    private fun drawTorch(canvas: Canvas, left: Float, top: Float, px: Float, facing: Int) {
+        val cx = left + (if (facing < 0) 4f else GW - 4f) * px
+        val cy = top + 0.9f * px
+        glowPaint.shader = android.graphics.RadialGradient(cx, cy, 3.2f * px, intArrayOf(0xCCFFF59D.toInt(), 0x00FFF59D), null, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, 3.2f * px, glowPaint)
+        CrabSprite.drawPixels(canvas, TORCH, 0, 2, left, top, px, ACC + mapOf('l' to 0xFFFFF9C4.toInt()), -facing, GW)
     }
 
     private fun drawAccessories(canvas: Canvas, pose: Pose, d: Deco, left: Float, top: Float, px: Float, facing: Int) {
@@ -119,6 +195,7 @@ object PetPainter {
         }
         if (d.fan && !typing) put(FAN, 2, 1)
         if (d.thought > 0) drawThought(canvas, d.thought, left, top, px, facing)
+        if (d.torch && !sleep) drawTorch(canvas, left, top, px, facing)
     }
 
     private val thoughtFill by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE } }
@@ -168,6 +245,11 @@ object PetPainter {
             Pose.TYPE_A -> { sy = 0.95f; rot = -3f }
             Pose.TYPE_B -> { sy = 0.95f; rot = 3f }
             Pose.THINK -> { rot = sin(t * 2 * PI * 0.5).toFloat() * 5f }
+            Pose.DANGLE_A, Pose.DANGLE_B -> { sy = 1.06f; sx = 0.95f; rot = sin(t * 2 * PI * 4).toFloat() * 6f }
+            Pose.DIZZY -> { rot = sin(t * 2 * PI * 1.5).toFloat() * 10f }
+            Pose.CLIMB_A, Pose.CLIMB_B -> { dy = -abs(sin(t * 2 * PI * 3).toFloat()) * h * 0.04f }
+            Pose.CLIMB_LOOK, Pose.CLIMB_WAVE -> { rot = sin(t * 2 * PI * 0.6).toFloat() * 4f }
+            Pose.CLIMB_SLEEP -> { sy = 0.92f }
         }
         canvas.save()
         canvas.translate(w / 2, h + dy)

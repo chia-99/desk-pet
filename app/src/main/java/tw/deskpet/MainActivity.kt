@@ -101,10 +101,10 @@ private fun importImage(ctx: Context, uri: Uri): Boolean = runCatching {
 /** 設定分類 */
 enum class Page(val icon: String, val title: String, val desc: String) {
     LOOK("🎨", "外觀", "角色、顏色、大小、配件、泡泡樣式"),
-    BEHAVE("🦀", "行為", "速度、活潑度、重力、睡覺時間"),
+    BEHAVE("🦀", "行為", "速度、活潑度、重力、睡覺、爬牆"),
     GESTURE("👆", "互動與手勢", "單擊／雙擊／長按、待機模式"),
-    MENU("🎡", "功能輪盤", "選單區位置與大小、項目與順序、決定清單"),
-    KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、打字／思考動畫"),
+    MENU("🎡", "功能輪盤", "選單區、項目與順序、決定清單、手電筒"),
+    KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、動畫、點擊穿透"),
     NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
     AUTO("🌦️", "自動反應", "電量、天氣、早晚作息、全螢幕隱藏"),
     CHAT("💬", "對話", "名字、台詞、說話頻率"),
@@ -390,6 +390,11 @@ private fun BehavePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
             IntSlider("大約睡多久", cfg.sleepLen, 10..300, step = 10, show = { if (it < 60) "$it 秒" else "${it / 60} 分 ${it % 60} 秒" }) { update(cfg.copy(sleepLen = it)) }
         }
     }
+    Group("爬牆與動作") {
+        SwitchRow("會爬牆", cfg.climb, "走到左右邊時有機會爬上去，掛一陣子再下來") { update(cfg.copy(climb = it)) }
+        if (cfg.climb) Choice("爬牆頻率", listOf(0 to "少", 1 to "中", 2 to "多"), cfg.climbFreq) { update(cfg.copy(climbFreq = it)) }
+        SwitchRow("抓起來會掙扎、甩出去會頭暈", cfg.struggle) { update(cfg.copy(struggle = it)) }
+    }
 }
 
 @Composable
@@ -413,7 +418,7 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
 @Composable
 private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     Group("選單區") {
-        Hint("拖著寵物時出現的圓圈，把寵物丟進去就會打開輪盤。")
+        Hint("拖著寵物碰到圓圈，輪盤就會展開；手指不要放，滑到想要的功能上再放開。在空白處放開就取消。")
         Choice("位置", listOf(true to "右邊", false to "左邊"), cfg.zoneRight) { update(cfg.copy(zoneRight = it)) }
         IntSlider("上下位置", cfg.zonePos, 15..85, "%") { update(cfg.copy(zonePos = it)) }
         IntSlider("大小", cfg.zoneSize, 32..72, " dp") { update(cfg.copy(zoneSize = it)) }
@@ -421,7 +426,7 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     Group("輪盤項目與順序") {
         val chosen = cfg.menuItems()
         val others = MenuItem.entries.filter { it !in chosen }
-        fun save(list: List<MenuItem>) = update(cfg.copy(menu = list.joinToString(",") { it.id }))
+        fun save(list: List<MenuItem>) = update(cfg.withMenu(list))
         chosen.forEachIndexed { i, m ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(true, { save(chosen - m) })
@@ -438,6 +443,11 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         }
     }
     Group("🎲 幫我決定的清單") { DecideListEditor() }
+    Group("🔦 手電筒") {
+        Hint("在輪盤選手電筒就會打開閃光燈；點一下寵物或通知列的「關手電筒」就關掉。")
+        if (Build.VERSION.SDK_INT >= 33) Choice("亮度", listOf(0 to "暗", 1 to "中", 2 to "亮"), cfg.torchLevel) { update(cfg.copy(torchLevel = it)) }
+        SwitchRow("開太久提醒", cfg.torchRemind, "每 5 分鐘問一次「還要照嗎？」") { update(cfg.copy(torchRemind = it)) }
+    }
     Group("💧 喝水") { IntSlider("每日目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) } }
 }
 
@@ -452,6 +462,9 @@ private fun KeyboardPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Bo
     Group("動畫") {
         SwitchRow("打字動畫", cfg.typeAnim, "你打字時牠跟著敲鍵盤，打越快敲越快") { update(cfg.copy(typeAnim = it)) }
         SwitchRow("思考動畫", cfg.thinkAnim, "停下來時抬頭托腮、冒思考泡泡") { update(cfg.copy(thinkAnim = it)) }
+    }
+    Group("點擊") {
+        SwitchRow("打字時點擊穿透", cfg.typePass, "點到寵物會直接點到底下的 App，不會擋到按鈕或訊息") { update(cfg.copy(typePass = it)) }
     }
 }
 
@@ -549,7 +562,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
     }
     Group("關於") {
-        Text("桌寵 v1.2.1")
+        Text("桌寵 v1.3")
     }
 }
 

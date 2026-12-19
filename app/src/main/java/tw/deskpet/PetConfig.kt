@@ -38,6 +38,9 @@ data class PetConfig(
     val sleepy: Boolean = true,
     val sleepAfter: Int = 30,         // 閒置幾秒後睡覺
     val sleepLen: Int = 30,           // 平均睡幾秒
+    val climb: Boolean = true,        // 走到牆邊有機會爬上去
+    val climbFreq: Int = 1,           // 0 少、1 中、2 多
+    val struggle: Boolean = true,     // 抓起來會掙扎、甩出去會頭暈
     // 互動與手勢
     val tap: String = GestureAction.TALK.id,
     val doubleTap: String = GestureAction.MENU.id,
@@ -49,6 +52,8 @@ data class PetConfig(
     val autoStandby: Int = 0,         // 閒置幾分鐘自動待機，0 = 關閉
     // 功能輪盤
     val menu: String = MenuItem.entries.joinToString(",") { it.id },
+    /** 設定輪盤時已經存在的項目；之後新加的功能會自動放進輪盤 */
+    val menuKnown: String = MenuItem.entries.joinToString(",") { it.id },
     val zoneRight: Boolean = true,
     val zonePos: Int = 50,            // 選單區的上下位置（%）
     val zoneSize: Int = 48,           // 選單區半徑 dp
@@ -58,6 +63,17 @@ data class PetConfig(
     val kbScale: Int = 60,
     val typeAnim: Boolean = true,
     val thinkAnim: Boolean = true,
+    val typePass: Boolean = true,     // 打字模式點擊穿透
+    // 手電筒
+    val torchLevel: Int = 1,          // 0 暗、1 中、2 亮（Android 13 以上）
+    val torchRemind: Boolean = true,  // 開太久會問要不要關
+    // 跑馬燈
+    val mqText: String = "我在這裡！👋",
+    val mqColor: Int = 0xFFFFE100.toInt(),
+    val mqBg: Int = 0xFF000000.toInt(),
+    val mqSpeed: Int = 1,             // 0 慢、1 中、2 快、3 不動
+    val mqFx: String = "glow",        // glow / blink / rainbow / none
+    val mqRecent: String = "",        // 最近用過，一行一句
     // 通知與勿擾
     val quiet: Boolean = false,
     val quietStart: Int = 22 * 60,
@@ -84,7 +100,14 @@ data class PetConfig(
     val bootStart: Boolean = false,
 ) {
     fun phraseList(): List<String> = phrases.lines().map { it.trim() }.filter { it.isNotEmpty() }
-    fun menuItems(): List<MenuItem> = menu.split(",").mapNotNull { id -> MenuItem.entries.find { it.id == id } }
+    fun menuItems(): List<MenuItem> {
+        val known = menuKnown.split(",").toSet()
+        val chosen = menu.split(",").mapNotNull { id -> MenuItem.entries.find { it.id == id } }
+        return chosen + MenuItem.entries.filter { it.id !in known && it !in chosen }
+    }
+    /** 存輪盤項目時一併記住「目前有哪些功能」 */
+    fun withMenu(items: List<MenuItem>) = copy(menu = items.joinToString(",") { it.id }, menuKnown = MenuItem.entries.joinToString(",") { it.id })
+    fun mqRecentList(): List<String> = mqRecent.lines().filter { it.isNotBlank() }
 
     fun save(p: SharedPreferences) {
         val e = p.edit()
@@ -102,11 +125,14 @@ data class PetConfig(
         "alpha" to alpha, "count" to count, "bubbleSize" to bubbleSize, "bubbleSec" to bubbleSec,
         "speed" to speed, "activity" to activity, "gravity" to gravity, "sleepy" to sleepy,
         "sleepAfter" to sleepAfter, "sleepLen" to sleepLen,
+        "climb" to climb, "climbFreq" to climbFreq, "struggle" to struggle,
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
         "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble, "standbyPass" to standbyPass,
         "autoStandby" to autoStandby,
-        "menu" to menu, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize,
+        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
+        "typePass" to typePass, "torchLevel" to torchLevel, "torchRemind" to torchRemind,
+        "mqText" to mqText, "mqColor" to mqColor, "mqBg" to mqBg, "mqSpeed" to mqSpeed, "mqFx" to mqFx, "mqRecent" to mqRecent,
         "quiet" to quiet, "quietStart" to quietStart, "quietEnd" to quietEnd,
         "weather" to weather, "battery" to battery, "batteryLow" to batteryLow, "waterGoal" to waterGoal,
         "hungry" to hungry, "routine" to routine, "morning" to morning, "lunch" to lunch, "dinner" to dinner,
@@ -118,6 +144,7 @@ data class PetConfig(
     companion object {
         const val PREFS = "pet"
         const val CUSTOM_FILE = "custom_pet.png"
+        const val LEGACY_MENU = "remind,calc,note,decide,water,feed,countdown"
         val DEFAULT_PHRASES = listOf(
             "嗨～", "喀嚓喀嚓！", "今天也要加油喔", "橫著走比較快啦", "摸我幹嘛～", "陪你一起工作 💪",
         ).joinToString("\n")
@@ -143,11 +170,17 @@ data class PetConfig(
                 alpha = get("alpha"), count = get("count"), bubbleSize = get("bubbleSize"), bubbleSec = get("bubbleSec"),
                 speed = get("speed"), activity = get("activity"), gravity = get("gravity"), sleepy = get("sleepy"),
                 sleepAfter = get("sleepAfter"), sleepLen = get("sleepLen"),
+                climb = get("climb"), climbFreq = get("climbFreq"), struggle = get("struggle"),
                 tap = get("tap"), doubleTap = get("doubleTap"), longPress = get("longPress"), canDrag = get("canDrag"),
                 standbyAlpha = get("standbyAlpha"), wakeDouble = get("wakeDouble"), standbyPass = get("standbyPass"),
                 autoStandby = get("autoStandby"),
-                menu = get("menu"), zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"),
+                menu = get("menu"),
+                // v1.2 以前沒有這個欄位：當時只有前 7 個功能
+                menuKnown = if (all.containsKey("menu") && !all.containsKey("menuKnown")) LEGACY_MENU else get("menuKnown"),
+                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"),
                 typingDodge = get("typingDodge"), kbRight = get("kbRight"), kbScale = get("kbScale"), typeAnim = get("typeAnim"), thinkAnim = get("thinkAnim"),
+                typePass = get("typePass"), torchLevel = get("torchLevel"), torchRemind = get("torchRemind"),
+                mqText = get("mqText"), mqColor = get("mqColor"), mqBg = get("mqBg"), mqSpeed = get("mqSpeed"), mqFx = get("mqFx"), mqRecent = get("mqRecent"),
                 quiet = get("quiet"), quietStart = get("quietStart"), quietEnd = get("quietEnd"),
                 weather = get("weather"), battery = get("battery"), batteryLow = get("batteryLow"), waterGoal = get("waterGoal"),
                 hungry = get("hungry"), routine = get("routine"), morning = get("morning"), lunch = get("lunch"), dinner = get("dinner"),
@@ -172,4 +205,6 @@ enum class MenuItem(val id: String, val icon: String, val label: String, val foc
     WATER("water", "💧", "喝水", false),
     FEED("feed", "🍤", "餵食", false),
     COUNTDOWN("countdown", "⏳", "倒數日", true),
+    TORCH("torch", "🔦", "手電筒", false),
+    MARQUEE("marquee", "📢", "跑馬燈", true),
 }

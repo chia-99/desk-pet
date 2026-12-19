@@ -106,28 +106,64 @@ class PanelShotsTest {
     @Test fun decoSheet() {
         if (System.getProperty("shots") == null) return
         val cfg = PetConfig()
-        val decos = listOf(
-            "原本" to Deco(), "圍巾" to Deco(scarf = true), "派對帽" to Deco(hat = "party"),
-            "墨鏡" to Deco(glasses = true), "皇冠" to Deco(hat = "crown", glasses = true),
-            "下雨" to Deco(umbrella = true), "很熱" to Deco(fan = true),
-            "便利貼" to Deco(board = "買牛奶", boardColor = 0xFFFFF59D.toInt()), "倒數日" to Deco(board = "旅行 12天"),
-            "口渴" to Deco(thirsty = true), "打字 A" to Deco(), "打字 B" to Deco(),
-            "思考 1" to Deco(thought = 1), "思考 2" to Deco(thought = 2), "思考 3" to Deco(thought = 3),
+        data class Cell(val name: String, val pose: Pose = Pose.IDLE_A, val d: Deco = Deco(), val facing: Int = -1, val t: Float = 0f)
+        val cells = listOf(
+            Cell("原本"), Cell("圍巾", d = Deco(scarf = true)), Cell("派對帽", d = Deco(hat = "party")),
+            Cell("墨鏡", d = Deco(glasses = true)), Cell("皇冠", d = Deco(hat = "crown", glasses = true)),
+            Cell("下雨", d = Deco(umbrella = true)), Cell("很熱", d = Deco(fan = true)),
+            Cell("便利貼", d = Deco(board = "買牛奶", boardColor = 0xFFFFF59D.toInt())), Cell("倒數日", d = Deco(board = "旅行 12天")),
+            Cell("口渴", d = Deco(thirsty = true)), Cell("打字 A", Pose.TYPE_A), Cell("打字 B", Pose.TYPE_B),
+            Cell("思考 1", Pose.THINK, Deco(thought = 1)), Cell("思考 2", Pose.THINK, Deco(thought = 2)), Cell("思考 3", Pose.THINK, Deco(thought = 3)),
+            Cell("拎著 A", Pose.DANGLE_A), Cell("拎著 B", Pose.DANGLE_B), Cell("往左拖", Pose.DANGLE_A, Deco(tilt = -20f)),
+            Cell("往右拖", Pose.DANGLE_B, Deco(tilt = 20f)), Cell("甩出去", Pose.DANGLE_A, Deco(tilt = 130f)), Cell("頭暈", Pose.DIZZY, t = 0.3f),
+            Cell("爬右牆 A", Pose.CLIMB_A, facing = 1), Cell("爬右牆 B", Pose.CLIMB_B, facing = 1), Cell("掛著看你", Pose.CLIMB_LOOK, facing = 1),
+            Cell("揮鉗子", Pose.CLIMB_WAVE, facing = 1), Cell("打瞌睡", Pose.CLIMB_SLEEP, facing = 1), Cell("爬左牆", Pose.CLIMB_A, facing = -1),
+            Cell("手電筒", d = Deco(torch = true)), Cell("手電筒（右）", d = Deco(torch = true), facing = 1),
         )
         val px = 10f
         val cw = (PetPainter.GW + 2) * px; val ch = (PetPainter.GH + 4) * px
         val cols = 6
-        val bmp = Bitmap.createBitmap((cw * cols).toInt(), (ch * 3).toInt(), Bitmap.Config.ARGB_8888)
+        val rows = (cells.size + cols - 1) / cols
+        val bmp = Bitmap.createBitmap((cw * cols).toInt(), (ch * rows).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp); c.drawColor(Color.rgb(241, 236, 228))
         val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; color = Color.DKGRAY; textAlign = android.graphics.Paint.Align.CENTER }
-        decos.forEachIndexed { i, (name, d) ->
+        val frame = android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; color = 0x33000000 }
+        cells.forEachIndexed { i, cell ->
             val x = (i % cols) * cw; val y = (i / cols) * ch
-            val pose = when (name) { "打字 A" -> Pose.TYPE_A; "打字 B" -> Pose.TYPE_B; "思考 1", "思考 2", "思考 3" -> Pose.THINK; else -> Pose.IDLE_A }
             c.save(); c.translate(x + px, y + px)
-            PetPainter.draw(c, cfg, null, pose, PetPainter.GW * px, PetPainter.GH * px, -1, 0f, d)
+            c.drawRect(0f, 0f, PetPainter.GW * px, PetPainter.GH * px, frame)
+            PetPainter.draw(c, cfg, null, cell.pose, PetPainter.GW * px, PetPainter.GH * px, cell.facing, cell.t, cell.d)
             c.restore()
-            c.drawText(name, x + cw / 2, y + ch - px * 0.8f, label)
+            c.drawText(cell.name, x + cw / 2, y + ch - px * 0.8f, label)
         }
         save(bmp, "deco")
+    }
+
+    @Test fun wheelHover() {
+        if (System.getProperty("shots") == null) return
+        rule.setContent {
+            PetTheme(false) {
+                Box(Modifier.size(393.dp, 700.dp).background(androidx.compose.ui.graphics.Color(0xFF9EC5E8))) {
+                    Wheel(MenuItem.entries, 340.dp, 350.dp, {}, {}, hover = 3)
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(1500)
+        save(grab(), "wheel_hover")
+    }
+
+    @Test fun marquee() {
+        if (System.getProperty("shots") == null) return
+        val styles = listOf(
+            MarqueeStyle("我在這裡！👋", 0xFFFFE100.toInt(), 0xFF000000.toInt(), 1, "glow"),
+            MarqueeStyle("接機 Amy", 0xFFFFFFFF.toInt(), 0xFF1B2A6B.toInt(), 3, "rainbow"),
+        )
+        val st = androidx.compose.runtime.mutableStateOf(styles[0])
+        rule.setContent {
+            Box(Modifier.size(700.dp, 330.dp)) {
+                androidx.compose.runtime.key(st.value) { MarqueeScreen(st.value, {}, startPaused = true, fixedTime = 0.2f) }
+            }
+        }
+        styles.forEachIndexed { i, s -> st.value = s; rule.waitForIdle(); save(grab(), "marquee_$i") }
     }
 }
