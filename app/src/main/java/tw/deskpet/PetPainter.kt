@@ -24,6 +24,7 @@ data class Deco(
     val board: String? = null,       // 舉著的牌子（便利貼／倒數日）
     val boardColor: Int = Color.WHITE,
     val thirsty: Boolean = false,    // 口渴時顏色變淡
+    val thought: Int = 0,            // 思考泡泡顆數 0–3
 )
 
 /** 畫出寵物：內建螃蟹或使用者自己的圖片，懸浮視窗和設定頁預覽共用 */
@@ -104,7 +105,7 @@ object PetPainter {
         val sleep = pose == Pose.SLEEP
         val dy = if (sleep) 1 else 0          // 睡覺時頭比較低
         fun put(rows: List<String>, r: Int, c: Int) = CrabSprite.drawPixels(canvas, rows, r, c, left, top, px, ACC, facing, GW)
-        val typing = pose == Pose.TYPE_A || pose == Pose.TYPE_B
+        val typing = pose == Pose.TYPE_A || pose == Pose.TYPE_B || pose == Pose.THINK
         if (d.scarf && !typing) put(SCARF, 8 + dy, 5)
         if (d.glasses && !sleep) put(GLASSES, 5, 7)
         if (d.board != null) {
@@ -117,6 +118,27 @@ object PetPainter {
             if (d.umbrella && !typing) put(UMBRELLA, 1, 11)
         }
         if (d.fan && !typing) put(FAN, 2, 1)
+        if (d.thought > 0) drawThought(canvas, d.thought, left, top, px, facing)
+    }
+
+    private val thoughtFill by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE } }
+    private val thoughtLine by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF888888.toInt(); style = Paint.Style.STROKE } }
+    private val thoughtDot by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF555555.toInt() } }
+
+    /** 頭上右側的思考泡泡：小 → 中 → 大（大的裡面有「…」） */
+    private fun drawThought(canvas: Canvas, n: Int, left: Float, top: Float, px: Float, facing: Int) {
+        thoughtLine.strokeWidth = (px * 0.25f).coerceAtLeast(1f)
+        fun gx(c: Float) = left + (if (facing < 0) GW - c else c) * px
+        fun circ(c: Float, r: Float, rad: Float) {
+            canvas.drawCircle(gx(c), top + r * px, rad * px, thoughtFill)
+            canvas.drawCircle(gx(c), top + r * px, rad * px, thoughtLine)
+        }
+        circ(15.2f, 4.4f, 0.55f)
+        if (n >= 2) circ(16.4f, 3.1f, 0.85f)
+        if (n >= 3) {
+            circ(17.6f, 1.5f, 1.5f)
+            for (c in listOf(16.8f, 17.6f, 18.4f)) canvas.drawCircle(gx(c), top + 1.6f * px, 0.22f * px, thoughtDot)
+        }
     }
 
     private fun drawBoard(canvas: Canvas, text: String, color: Int, x: Float, y: Float, w: Float, h: Float) {
@@ -145,6 +167,7 @@ object PetPainter {
             Pose.HAPPY -> { sy = 1.08f; sx = 0.94f; rot = sin(t * 2 * PI * 4).toFloat() * 8f }
             Pose.TYPE_A -> { sy = 0.95f; rot = -3f }
             Pose.TYPE_B -> { sy = 0.95f; rot = 3f }
+            Pose.THINK -> { rot = sin(t * 2 * PI * 0.5).toFloat() * 5f }
         }
         canvas.save()
         canvas.translate(w / 2, h + dy)

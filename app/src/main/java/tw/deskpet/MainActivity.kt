@@ -1,6 +1,8 @@
 package tw.deskpet
 
 import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,7 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -26,15 +32,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.max
@@ -42,20 +51,29 @@ import kotlin.math.max
 class MainActivity : ComponentActivity() {
     private val canDraw = mutableStateOf(false)
     private val a11yOn = mutableStateOf(false)
+    private val exactOk = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         PetData.load(this)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFFD9622B), secondary = Color(0xFF2E7D6B))) {
-                SettingsScreen(
-                    canDraw = canDraw.value,
-                    a11yOn = a11yOn.value,
+            val ctx = LocalContext.current
+            val prefs = remember { PetConfig.prefs(ctx) }
+            var cfg by remember { mutableStateOf(PetConfig.load(prefs)) }
+            val dark = when (cfg.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+            LaunchedEffect(dark) {
+                val t = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+                    navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+                )
+            }
+            PetTheme(dark) {
+                SettingsApp(
+                    cfg = cfg, update = { cfg = it; it.save(prefs) },
+                    canDraw = canDraw.value, a11yOn = a11yOn.value, exactOk = exactOk.value,
+                    askOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
                     openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                    askOverlay = {
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                    },
                 )
             }
         }
@@ -66,11 +84,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         canDraw.value = Settings.canDrawOverlays(this)
         a11yOn.value = KeyboardWatcher.isEnabled(this)
+        exactOk.value = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
 }
 
 /** 把挑選的圖片縮到最長邊 512px 存進 App 內部 */
-private fun importImage(ctx: android.content.Context, uri: Uri): Boolean = runCatching {
+private fun importImage(ctx: Context, uri: Uri): Boolean = runCatching {
     val src = ctx.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) } ?: return false
     val s = 512f / max(src.width, src.height)
     val bmp = if (s < 1f) Bitmap.createScaledBitmap(src, (src.width * s).toInt(), (src.height * s).toInt(), true) else src
@@ -78,131 +97,101 @@ private fun importImage(ctx: android.content.Context, uri: Uri): Boolean = runCa
     true
 }.getOrDefault(false)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** 設定分類 */
+enum class Page(val icon: String, val title: String, val desc: String) {
+    LOOK("🎨", "外觀", "角色、顏色、大小、配件、泡泡樣式"),
+    BEHAVE("🦀", "行為", "速度、活潑度、重力、睡覺時間"),
+    GESTURE("👆", "互動與手勢", "單擊／雙擊／長按、待機模式、躲到邊緣"),
+    MENU("🎡", "功能輪盤", "選單區位置與大小、項目與順序、決定清單"),
+    KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、打字／思考動畫"),
+    NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
+    AUTO("🌦️", "自動反應", "電量、天氣、早晚作息、全螢幕隱藏"),
+    CHAT("💬", "對話", "名字、台詞、說話頻率"),
+    APP("🌓", "App", "主題（系統／淺色／深色）、開機自動放出"),
+    DATA("💾", "資料", "備份、還原、重設"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit, a11yOn: Boolean = false, openA11y: () -> Unit = {}) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val prefs = remember { PetConfig.prefs(ctx) }
-    var cfg by remember { mutableStateOf(PetConfig.load(prefs)) }
-    fun update(c: PetConfig) { cfg = c; c.save(prefs) }
-    var custom by remember { mutableStateOf(PetPainter.loadCustom(ctx)) }
-    val running by PetService.running
-
-    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        update(cfg.copy(weather = ok))
-        if (ok) Weather.refresh(ctx, force = true)
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && importImage(ctx, uri)) {
-            custom = PetPainter.loadCustom(ctx)
-            update(cfg.copy(useCustomImage = true, customStamp = System.currentTimeMillis()))
-        }
-    }
-
-    Scaffold(topBar = { TopAppBar(title = { Text("桌寵", fontWeight = FontWeight.Bold) }) }) { pad ->
+fun SettingsApp(
+    cfg: PetConfig, update: (PetConfig) -> Unit,
+    canDraw: Boolean, a11yOn: Boolean = false, exactOk: Boolean = true,
+    askOverlay: () -> Unit = {}, openA11y: () -> Unit = {}, startPage: Page? = null,
+) {
+    var page by rememberSaveable { mutableStateOf(startPage) }
+    BackHandler(page != null) { page = null }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(page?.let { "${it.icon} ${it.title}" } ?: "桌寵", fontWeight = FontWeight.Bold) },
+            navigationIcon = { if (page != null) TextButton(onClick = { page = null }) { Text("‹ 返回", fontSize = 16.sp) } },
+        )
+    }) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Preview(cfg, custom)
-
-            if (!canDraw) {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("需要「顯示在其他應用程式上層」權限", fontWeight = FontWeight.Bold)
-                        Text("寵物才能出現在桌面和其他 App 上面。", style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = askOverlay) { Text("前往授權") }
-                    }
-                }
+            when (page) {
+                null -> HomePage(cfg, canDraw, askOverlay) { page = it }
+                Page.LOOK -> LookPage(cfg, update)
+                Page.BEHAVE -> BehavePage(cfg, update)
+                Page.GESTURE -> GesturePage(cfg, update)
+                Page.MENU -> MenuPage(cfg, update)
+                Page.KEYBOARD -> KeyboardPage(cfg, update, a11yOn, openA11y)
+                Page.NOTIFY -> NotifyPage(cfg, update, exactOk)
+                Page.AUTO -> AutoPage(cfg, update, a11yOn, openA11y)
+                Page.CHAT -> ChatPage(cfg, update)
+                Page.APP -> AppPage(cfg, update)
+                Page.DATA -> DataPage(update)
             }
-            Button(
-                onClick = { if (running) PetService.stop(ctx) else PetService.start(ctx) },
-                enabled = canDraw,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = if (running) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
-            ) { Text(if (running) "收起寵物" else "放出寵物！") }
-
-            Section("外觀") {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    SegmentedButton(!cfg.useCustomImage, { update(cfg.copy(useCustomImage = false)) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("像素螃蟹") }
-                    SegmentedButton(cfg.useCustomImage, {
-                        if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
-                    }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("自訂圖片") }
-                }
-                if (cfg.useCustomImage) {
-                    OutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
-                    Hint("建議用去背的 PNG，角色面朝左。寵物會自動彈跳、擠壓、翻面。")
-                } else {
-                    Label("顏色")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PetConfig.COLORS) { c ->
-                            Box(
-                                Modifier.size(36.dp).clip(CircleShape).background(Color(c))
-                                    .border(if (c == cfg.color) 3.dp else 0.dp, Color.Black.copy(alpha = 0.6f), CircleShape)
-                                    .clickable { update(cfg.copy(color = c)) },
-                            )
-                        }
-                    }
-                    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(cfg.color, it) }
-                    Label("色相微調")
-                    Slider(hsv[0], { h -> update(cfg.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(h, max(hsv[1], 0.5f), max(hsv[2], 0.6f))))) }, valueRange = 0f..360f)
-                }
-                IntSlider("大小", cfg.size, 2..12) { update(cfg.copy(size = it)) }
-                IntSlider("不透明度", cfg.alpha, 30..100, "%") { update(cfg.copy(alpha = it)) }
-                IntSlider("數量", cfg.count, 1..5, " 隻") { update(cfg.copy(count = it)) }
-            }
-
-            Section("個性") {
-                IntSlider("走路速度", cfg.speed, 20..200) { update(cfg.copy(speed = it)) }
-                IntSlider("活潑度", cfg.activity, 0..100, "%") { update(cfg.copy(activity = it)) }
-                SwitchRow("重力（放手後掉到底部）", cfg.gravity) { update(cfg.copy(gravity = it)) }
-                SwitchRow("閒太久會睡覺", cfg.sleepy) { update(cfg.copy(sleepy = it)) }
-                SwitchRow("偶爾自言自語", cfg.chatty) { update(cfg.copy(chatty = it)) }
-            }
-
-            Section("功能輪盤") {
-                Hint("把寵物拖到螢幕右側中間的圓圈裡放開，就會打開輪盤。勾選要放進去的功能：")
-                val chosen = cfg.menuItems()
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MenuItem.entries.forEach { m ->
-                        FilterChip(m in chosen, {
-                            val list = if (m in chosen) chosen - m else MenuItem.entries.filter { it in chosen || it == m }
-                            update(cfg.copy(menu = list.joinToString(",") { it.id }))
-                        }, label = { Text("${m.icon} ${m.label}") })
-                    }
-                }
-                IntSlider("每日喝水目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) }
-            }
-
-            Section("自動反應") {
-                SwitchRow("打字時避開鍵盤＋打字動畫", cfg.typingDodge) { update(cfg.copy(typingDodge = it)) }
-                if (cfg.typingDodge && !a11yOn) {
-                    Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤的位置，不會讀取你打的字。")
-                    OutlinedButton(onClick = openA11y) { Text("前往無障礙設定") }
-                } else if (cfg.typingDodge) Hint("✅ 已開啟")
-                SwitchRow("電量反應（沒電會累、充電會開心）", cfg.battery) { update(cfg.copy(battery = it)) }
-                SwitchRow("天氣反應（下雨撐傘、很熱拿扇子）", cfg.weather) {
-                    if (it && !Weather.hasPermission(ctx)) locPerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    else { update(cfg.copy(weather = it)); if (it) Weather.refresh(ctx, force = true) }
-                }
-                if (cfg.weather) Hint("用大概位置查天氣（Open-Meteo），每 30 分鐘更新一次。")
-            }
-
-            Section("對話") {
-                OutlinedTextField(cfg.name, { update(cfg.copy(name = it)) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    cfg.phrases, { update(cfg.copy(phrases = it)) },
-                    label = { Text("台詞（一行一句，點牠或自言自語時隨機說）") },
-                    minLines = 4, modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(onClick = { update(cfg.copy(phrases = PetConfig.DEFAULT_PHRASES)) }) { Text("恢復預設台詞") }
-            }
-
-            Hint("玩法：點一下牠會跳起來說話；按住可以拖著走，甩出去會飛；拖到右側圓圈打開功能輪盤；放著不管會睡著。")
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+// ================= 首頁 =================
+
+@Composable
+private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, open: (Page) -> Unit) {
+    val ctx = LocalContext.current
+    val running by PetService.running
+    val custom = remember(cfg.customStamp) { PetPainter.loadCustom(ctx) }
+    Preview(cfg, custom)
+    if (!canDraw) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("需要「顯示在其他應用程式上層」權限", fontWeight = FontWeight.Bold)
+                Text("寵物才能出現在桌面和其他 App 上面。", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = askOverlay) { Text("前往授權") }
+            }
+        }
+    }
+    Button(
+        onClick = { if (running) PetService.stop(ctx) else PetService.start(ctx) },
+        enabled = canDraw,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        colors = if (running) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
+    ) { Text(if (running) "收起寵物" else "放出寵物！") }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column {
+            Page.entries.forEachIndexed { i, p ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    Modifier.fillMaxWidth().clickable { open(p) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(p.icon, fontSize = 20.sp, modifier = Modifier.width(34.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, fontWeight = FontWeight.Bold)
+                        Text(p.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    Hint("玩法：點一下牠會說話；拖到圓圈或雙擊打開功能輪盤；長按進入待機；甩到邊緣會躲起來。手勢都能在「互動與手勢」裡改。")
 }
 
 /** 設定頁頂端的即時預覽，會輪流播放各種動作 */
@@ -210,62 +199,407 @@ fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit, a11yOn: Boolean = f
 private fun Preview(cfg: PetConfig, custom: Bitmap?) {
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { while (true) { delay(33); t += 0.033f } }
-    val cycle = t % 8.5f
+    val cycle = t % 9.5f
     val pose = when {
         cycle < 2.5f -> if ((t / 0.6f).toInt() % 2 == 0) Pose.IDLE_B else Pose.IDLE_A
         cycle < 5f -> if ((t / 0.15f).toInt() % 2 == 0) Pose.WALK_A else Pose.WALK_B
         cycle < 6f -> Pose.HAPPY
         cycle < 7f -> if ((t / 0.12f).toInt() % 2 == 0) Pose.TYPE_A else Pose.TYPE_B
+        cycle < 8f -> Pose.THINK
         else -> Pose.SLEEP
     }
+    val thought = if (pose == Pose.THINK) 1 + ((cycle - 7f) / 0.34f).toInt().coerceAtMost(2) else 0
     val density = LocalDensity.current.density
     val (w, h) = PetPainter.boxSize(cfg, density)
+    val dark = MaterialTheme.colorScheme.surface.red < 0.5f
     Box(
-        Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF1ECE4)),
+        Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF2A2622) else Color(0xFFF1ECE4)),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Text(cfg.name + if (pose == Pose.SLEEP) "  Zzz…" else "", Modifier.align(Alignment.TopStart).padding(12.dp), fontWeight = FontWeight.Bold)
         Canvas(Modifier.padding(bottom = 16.dp).size((w / density).dp, (h / density).dp)) {
             drawIntoCanvas { c ->
-                c.nativeCanvas.save()
                 c.nativeCanvas.saveLayerAlpha(0f, 0f, size.width, size.height, (cfg.alpha * 255 / 100))
-                val deco = Deco(hat = PetData.hat, glasses = PetData.glasses, scarf = PetData.scarf)
+                val deco = Deco(hat = PetData.hat, glasses = PetData.glasses, scarf = PetData.scarf, thought = thought)
                 PetPainter.draw(c.nativeCanvas, cfg, custom, pose, size.width, size.height, if (cycle in 3.75f..5f) 1 else -1, t, deco)
-                c.nativeCanvas.restore()
                 c.nativeCanvas.restore()
             }
         }
     }
 }
 
+// ================= 共用元件 =================
+
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(title, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            content()
-        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 
 @Composable private fun Label(s: String) = Text(s, style = MaterialTheme.typography.labelLarge)
-@Composable private fun Hint(s: String) = Text(s, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+@Composable private fun Hint(s: String) = Text(s, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun IntSlider(label: String, value: Int, range: IntRange, unit: String = "", onChange: (Int) -> Unit) {
+private fun IntSlider(label: String, value: Int, range: IntRange, unit: String = "", step: Int = 1, show: (Int) -> String = { "$it$unit" }, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Label(label); Spacer(Modifier.weight(1f)); Text("$value$unit", style = MaterialTheme.typography.bodyMedium)
+        Label(label); Spacer(Modifier.weight(1f)); Text(show(value), style = MaterialTheme.typography.bodyMedium)
     }
+    val n = (range.last - range.first) / step
     Slider(
-        value.toFloat(), { onChange(it.toInt()) },
+        value.toFloat(), { onChange(range.first + ((it - range.first) / step).toInt().coerceIn(0, n) * step) },
         valueRange = range.first.toFloat()..range.last.toFloat(),
-        steps = if (range.last - range.first <= 12) range.last - range.first - 1 else 0,
+        steps = if (n <= 12) n - 1 else 0,
     )
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, desc: String? = null, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f)); Switch(checked, onChange)
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            if (desc != null) Hint(desc)
+        }
+        Switch(checked, onChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choice(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Label(label)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (v, name) -> FilterChip(v == selected, { onSelect(v) }, label = { Text(name) }) }
+    }
+}
+
+/** 下拉選單：一行一個設定 */
+@Composable
+private fun DropRow(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { open = true }) {
+                Text((options.find { it.first == selected }?.second ?: selected) + " ▾", fontWeight = FontWeight.Bold)
+            }
+            DropdownMenu(open, { open = false }) {
+                options.forEach { (v, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { onSelect(v); open = false }) }
+            }
+        }
+    }
+}
+
+/** 時間：時、分各一組 − ＋ */
+@Composable
+private fun TimeRow(label: String, minutes: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        SmallStep("−") { onChange((minutes - 60 + 1440) % 1440) }
+        Text("%02d".format(minutes / 60), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+        SmallStep("+") { onChange((minutes + 60) % 1440) }
+        Text(":", Modifier.padding(horizontal = 4.dp))
+        SmallStep("−") { onChange(minutes / 60 * 60 + (minutes % 60 - 5 + 60) % 60) }
+        Text("%02d".format(minutes % 60), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+        SmallStep("+") { onChange(minutes / 60 * 60 + (minutes % 60 + 5) % 60) }
+    }
+}
+
+@Composable
+private fun SmallStep(t: String, onClick: () -> Unit) =
+    Box(Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(t, fontWeight = FontWeight.Bold)
+    }
+
+private val GESTURES = GestureAction.entries.map { it.id to it.label }
+
+// ================= 各分類頁 =================
+
+@Composable
+private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    val ctx = LocalContext.current
+    var custom by remember { mutableStateOf(PetPainter.loadCustom(ctx)) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && importImage(ctx, uri)) {
+            custom = PetPainter.loadCustom(ctx)
+            update(cfg.copy(useCustomImage = true, customStamp = System.currentTimeMillis()))
+        }
+    }
+    Preview(cfg, custom)
+    Group("角色") {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(!cfg.useCustomImage, { update(cfg.copy(useCustomImage = false)) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("像素螃蟹") }
+            SegmentedButton(cfg.useCustomImage, {
+                if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
+            }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("自訂圖片") }
+        }
+        if (cfg.useCustomImage) {
+            OutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
+            Hint("建議用去背的 PNG，角色面朝左。寵物會自動彈跳、擠壓、翻面。")
+        } else {
+            Label("顏色")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(PetConfig.COLORS) { c ->
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(Color(c))
+                            .border(if (c == cfg.color) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), CircleShape)
+                            .clickable { update(cfg.copy(color = c)) },
+                    )
+                }
+            }
+            val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(cfg.color, it) }
+            Label("色相微調")
+            Slider(hsv[0], { h -> update(cfg.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(h, max(hsv[1], 0.5f), max(hsv[2], 0.6f))))) }, valueRange = 0f..360f)
+        }
+    }
+    Group("大小與數量") {
+        IntSlider("大小", cfg.size, 2..12) { update(cfg.copy(size = it)) }
+        IntSlider("不透明度", cfg.alpha, 30..100, "%") { update(cfg.copy(alpha = it)) }
+        IntSlider("數量", cfg.count, 1..5, " 隻") { update(cfg.copy(count = it)) }
+    }
+    Group("配件（親密度解鎖）") {
+        Accessory.entries.forEach { a ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it) })
+                else Text("🔒 需要 ${a.need}（目前 ${PetData.affection}）", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    Group("對話泡泡") {
+        IntSlider("字體大小", cfg.bubbleSize, 10..20, " sp") { update(cfg.copy(bubbleSize = it)) }
+        IntSlider("停留時間", cfg.bubbleSec, 1..8, " 秒") { update(cfg.copy(bubbleSec = it)) }
+    }
+}
+
+@Composable
+private fun BehavePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    Group("移動") {
+        IntSlider("走路速度", cfg.speed, 20..200) { update(cfg.copy(speed = it)) }
+        IntSlider("活潑度", cfg.activity, 0..100, "%") { update(cfg.copy(activity = it)) }
+        SwitchRow("重力", cfg.gravity, "放手後掉到螢幕底部") { update(cfg.copy(gravity = it)) }
+    }
+    Group("睡覺") {
+        SwitchRow("閒太久會睡覺", cfg.sleepy) { update(cfg.copy(sleepy = it)) }
+        if (cfg.sleepy) {
+            IntSlider("閒置多久睡著", cfg.sleepAfter, 10..300, step = 10, show = { if (it < 60) "$it 秒" else "${it / 60} 分 ${it % 60} 秒" }) { update(cfg.copy(sleepAfter = it)) }
+            IntSlider("大約睡多久", cfg.sleepLen, 10..300, step = 10, show = { if (it < 60) "$it 秒" else "${it / 60} 分 ${it % 60} 秒" }) { update(cfg.copy(sleepLen = it)) }
+        }
+    }
+}
+
+@Composable
+private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    Group("手勢") {
+        DropRow("單擊", GESTURES, cfg.tap) { update(cfg.copy(tap = it)) }
+        DropRow("雙擊", GESTURES, cfg.doubleTap) { update(cfg.copy(doubleTap = it)) }
+        DropRow("長按", GESTURES, cfg.longPress) { update(cfg.copy(longPress = it)) }
+        SwitchRow("可以拖曳、甩出去", cfg.canDrag) { update(cfg.copy(canDrag = it)) }
+        Hint("雙擊設成「什麼都不做」時，單擊會反應得比較快。")
+    }
+    Group("待機模式") {
+        Hint("待機時寵物變半透明、停在原地，不說話也不亂跑，提醒時間到才會醒來。")
+        IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
+        DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
+        SwitchRow("待機時點擊穿透", cfg.standbyPass, "點牠會點到底下的 App；要從通知列的「叫醒」喚醒") { update(cfg.copy(standbyPass = it)) }
+        IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
+    }
+    Group("躲到邊緣") {
+        SwitchRow("甩到左右邊緣會躲起來", cfg.edgeHide, "只露出一半偷看，點一下就出來") { update(cfg.copy(edgeHide = it)) }
+        if (cfg.edgeHide) IntSlider("躲多久自己出來", cfg.edgeOut, 0..60, step = 5, show = { if (it == 0) "不會自己出來" else "$it 分" }) { update(cfg.copy(edgeOut = it)) }
+    }
+}
+
+@Composable
+private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    Group("選單區") {
+        Hint("拖著寵物時出現的圓圈，把寵物丟進去就會打開輪盤。")
+        Choice("位置", listOf(true to "右邊", false to "左邊"), cfg.zoneRight) { update(cfg.copy(zoneRight = it)) }
+        IntSlider("上下位置", cfg.zonePos, 15..85, "%") { update(cfg.copy(zonePos = it)) }
+        IntSlider("大小", cfg.zoneSize, 32..72, " dp") { update(cfg.copy(zoneSize = it)) }
+    }
+    Group("輪盤項目與順序") {
+        val chosen = cfg.menuItems()
+        val others = MenuItem.entries.filter { it !in chosen }
+        fun save(list: List<MenuItem>) = update(cfg.copy(menu = list.joinToString(",") { it.id }))
+        chosen.forEachIndexed { i, m ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(true, { save(chosen - m) })
+                Text("${m.icon} ${m.label}", Modifier.weight(1f))
+                TextButton(onClick = { save(chosen.toMutableList().apply { add(i - 1, removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
+                TextButton(onClick = { save(chosen.toMutableList().apply { add(i + 1, removeAt(i)) }) }, enabled = i < chosen.size - 1) { Text("↓") }
+            }
+        }
+        others.forEach { m ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(false, { save(chosen + m) })
+                Text("${m.icon} ${m.label}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Group("🎲 幫我決定的清單") { DecideListEditor() }
+    Group("💧 喝水") { IntSlider("每日目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) } }
+}
+
+@Composable
+private fun KeyboardPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolean, openA11y: () -> Unit) {
+    Group("鍵盤模式") {
+        SwitchRow("打字時避開鍵盤", cfg.typingDodge, "跳到輸入列上方的角落，不擋到輸入框") { update(cfg.copy(typingDodge = it)) }
+        A11yStatus(a11yOn, openA11y)
+        Choice("停在哪個角落", listOf(true to "右邊", false to "左邊"), cfg.kbRight) { update(cfg.copy(kbRight = it)) }
+        IntSlider("縮小比例", cfg.kbScale, 40..100, "%") { update(cfg.copy(kbScale = it)) }
+    }
+    Group("動畫") {
+        SwitchRow("打字動畫", cfg.typeAnim, "你打字時牠跟著敲鍵盤，打越快敲越快") { update(cfg.copy(typeAnim = it)) }
+        SwitchRow("思考動畫", cfg.thinkAnim, "停下來時抬頭托腮、冒思考泡泡") { update(cfg.copy(thinkAnim = it)) }
+    }
+}
+
+@Composable
+private fun A11yStatus(on: Boolean, open: () -> Unit) {
+    if (on) Hint("✅ 無障礙服務已開啟（只偵測鍵盤位置和全螢幕，不讀取文字）")
+    else {
+        Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤位置和是否全螢幕，不會讀取你打的字。")
+        OutlinedButton(onClick = open) { Text("前往無障礙設定") }
+    }
+}
+
+@Composable
+private fun NotifyPage(cfg: PetConfig, update: (PetConfig) -> Unit, exactOk: Boolean) {
+    val ctx = LocalContext.current
+    Group("提醒") {
+        Hint("提醒的聲音、震動、橫幅都由系統的通知設定控制。")
+        OutlinedButton(onClick = {
+            ctx.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, "remind"))
+        }) { Text("提醒的音效與震動設定") }
+        if (exactOk) Hint("✅ 提醒會準時響")
+        else if (Build.VERSION.SDK_INT >= 31) {
+            Hint("沒有「鬧鐘與提醒」權限，提醒可能晚幾分鐘。")
+            OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}"))) }) { Text("允許準時提醒") }
+        }
+    }
+    Group("勿擾時段") {
+        SwitchRow("勿擾時段", cfg.quiet, "時段內寵物不自言自語、不打招呼，只有提醒照常") { update(cfg.copy(quiet = it)) }
+        if (cfg.quiet) {
+            TimeRow("開始", cfg.quietStart) { update(cfg.copy(quietStart = it)) }
+            TimeRow("結束", cfg.quietEnd) { update(cfg.copy(quietEnd = it)) }
+        }
+    }
+}
+
+@Composable
+private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolean, openA11y: () -> Unit) {
+    val ctx = LocalContext.current
+    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        update(cfg.copy(weather = ok)); if (ok) Weather.refresh(ctx, force = true)
+    }
+    Group("🌙 早晚作息") {
+        SwitchRow("早晚作息", cfg.routine, "早上說早安、提醒吃飯、晚上自己去睡") { update(cfg.copy(routine = it)) }
+        if (cfg.routine) {
+            TimeRow("早安（解鎖時）", cfg.morning) { update(cfg.copy(morning = it)) }
+            TimeRow("午餐", cfg.lunch) { update(cfg.copy(lunch = it)) }
+            TimeRow("晚餐", cfg.dinner) { update(cfg.copy(dinner = it)) }
+            TimeRow("睡覺時間", cfg.night) { update(cfg.copy(night = it)) }
+        }
+    }
+    Group("📺 全螢幕") {
+        SwitchRow("全螢幕時自動隱藏", cfg.fullscreenHide, "看影片、玩遊戲時躲起來，結束後從邊緣走回來") { update(cfg.copy(fullscreenHide = it)) }
+        if (cfg.fullscreenHide) A11yStatus(a11yOn, openA11y)
+    }
+    Group("🔋 電量") {
+        SwitchRow("電量反應", cfg.battery, "沒電會累、充電會開心") { update(cfg.copy(battery = it)) }
+        if (cfg.battery) IntSlider("低電量門檻", cfg.batteryLow, 5..30, "%") { update(cfg.copy(batteryLow = it)) }
+    }
+    Group("🌦️ 天氣") {
+        SwitchRow("天氣反應", cfg.weather, "下雨撐傘、很熱拿扇子、很冷圍圍巾") {
+            if (it && !Weather.hasPermission(ctx)) locPerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            else { update(cfg.copy(weather = it)); if (it) Weather.refresh(ctx, force = true) }
+        }
+        if (cfg.weather) Hint("用大概位置查天氣（Open-Meteo），每 30 分鐘更新一次。")
+    }
+    Group("🍤 肚子") {
+        SwitchRow("太久沒餵會喊餓", cfg.hungry) { update(cfg.copy(hungry = it)) }
+    }
+}
+
+@Composable
+private fun ChatPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    Group("說話") {
+        SwitchRow("偶爾自言自語", cfg.chatty) { update(cfg.copy(chatty = it)) }
+        if (cfg.chatty) Choice("說話頻率", listOf(0 to "少", 1 to "中", 2 to "多"), cfg.chatFreq) { update(cfg.copy(chatFreq = it)) }
+    }
+    Group("名字與台詞") {
+        OutlinedTextField(cfg.name, { update(cfg.copy(name = it)) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            cfg.phrases, { update(cfg.copy(phrases = it)) },
+            label = { Text("台詞（一行一句）") }, minLines = 4, modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(onClick = { update(cfg.copy(phrases = PetConfig.DEFAULT_PHRASES)) }) { Text("恢復預設台詞") }
+    }
+}
+
+@Composable
+private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+    Group("外觀主題") {
+        Choice("主題", listOf("system" to "跟隨系統", "light" to "淺色", "dark" to "深色"), cfg.theme) { update(cfg.copy(theme = it)) }
+        Hint("設定頁、功能面板、輪盤和對話泡泡都會跟著變。")
+    }
+    Group("啟動") {
+        SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
+    }
+    Group("關於") {
+        Text("桌寵 v1.2")
+    }
+}
+
+@Composable
+private fun DataPage(update: (PetConfig) -> Unit) {
+    val ctx = LocalContext.current
+    var confirm by remember { mutableStateOf<String?>(null) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching {
+            ctx.contentResolver.openOutputStream(uri)!!.use { it.write(Backup.export(ctx).toByteArray()) }
+            Toast.makeText(ctx, "備份好了", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
+        val ok = text != null && Backup.import(ctx, text)
+        if (ok) { update(PetConfig.load(PetConfig.prefs(ctx))); Reminders.rescheduleAll(ctx) }
+        Toast.makeText(ctx, if (ok) "還原完成" else "這個檔案不是桌寵的備份", Toast.LENGTH_SHORT).show()
+    }
+    Group("備份") {
+        Hint("設定、提醒、便利貼、倒數日、喝水紀錄、親密度都會存進一個檔案。")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { exporter.launch("桌寵備份-${java.time.LocalDate.now()}.json") }) { Text("匯出備份") }
+            OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("從備份還原") }
+        }
+    }
+    Group("重設") {
+        OutlinedButton(onClick = { confirm = "affection" }) { Text("重設親密度與配件") }
+        OutlinedButton(onClick = { confirm = "settings" }) { Text("所有設定恢復預設") }
+        OutlinedButton(onClick = { confirm = "data" }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("清除所有資料") }
+        Hint("清除資料會刪掉提醒、便利貼、倒數日、喝水紀錄、親密度和決定清單，設定會保留。")
+    }
+    confirm?.let { what ->
+        val msg = when (what) { "affection" -> "親密度歸零、配件拿下來？"; "settings" -> "所有設定恢復成預設值？"; else -> "確定要清除所有資料嗎？這個動作沒辦法復原。" }
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("確定嗎？") }, text = { Text(msg) },
+            confirmButton = {
+                TextButton(onClick = {
+                    when (what) {
+                        "affection" -> { PetData.affection = 0; PetData.hat = ""; PetData.glasses = false; PetData.scarf = false; PetData.save(ctx) }
+                        "settings" -> update(PetConfig())
+                        else -> Backup.clearData(ctx)
+                    }
+                    confirm = null
+                }) { Text("確定") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
+        )
     }
 }

@@ -51,6 +51,7 @@ class PanelShotsTest {
     }
 
     private fun seed() {
+        PetData.load(rule.activity)
         val now = System.currentTimeMillis()
         PetData.reminders.clear(); PetData.notes.clear(); PetData.countdowns.clear()
         PetData.reminders += Reminder(1, "喝水", now + 15 * 60_000L, Reminder.ONCE, 15)
@@ -68,31 +69,38 @@ class PanelShotsTest {
         if (System.getProperty("shots") == null) return
         seed()
         val itemState = androidx.compose.runtime.mutableStateOf(MenuItem.REMIND)
+        val darkState = androidx.compose.runtime.mutableStateOf(false)
         rule.setContent {
-            PetTheme {
-                Box(Modifier.background(androidx.compose.ui.graphics.Color(0xFFB9B3D8)).padding(8.dp)) {
-                    androidx.compose.runtime.key(itemState.value) { Panel(itemState.value, host, 8) }
+            PetTheme(darkState.value) {
+                Box(Modifier.background(androidx.compose.ui.graphics.Color(if (darkState.value) 0xFF3A4050 else 0xFFB9B3D8)).padding(8.dp)) {
+                    androidx.compose.runtime.key(itemState.value, darkState.value) { Panel(itemState.value, host, 8) }
                 }
             }
         }
-        MenuItem.entries.forEach {
-            itemState.value = it
-            rule.waitForIdle()
-            save(grab(), "panel_${it.id}")
+        for (dark in listOf(false, true)) {
+            darkState.value = dark
+            MenuItem.entries.forEach {
+                itemState.value = it
+                rule.waitForIdle()
+                save(grab(), "panel_${it.id}" + if (dark) "_dark" else "")
+            }
         }
     }
 
-    @Test fun wheel() {
+    @Test fun wheel() = wheelShot(false)
+    @Test fun wheelDark() = wheelShot(true)
+
+    private fun wheelShot(dark: Boolean) {
         if (System.getProperty("shots") == null) return
         rule.setContent {
-            PetTheme {
-                Box(Modifier.size(393.dp, 600.dp).background(androidx.compose.ui.graphics.Color(0xFF9EC5E8))) {
-                    Wheel(MenuItem.entries, 340.dp, 300.dp, {}, {})
+            PetTheme(dark) {
+                Box(Modifier.size(393.dp, 600.dp).background(androidx.compose.ui.graphics.Color(if (dark) 0xFF20242C else 0xFF9EC5E8))) {
+                    Wheel(MenuItem.entries, 340.dp, 300.dp, {}, {}, dark = dark)
                 }
             }
         }
-        rule.mainClock.advanceTimeBy(1000)
-        save(grab(), "wheel")
+        rule.mainClock.advanceTimeBy(1500)
+        save(grab(), if (dark) "wheel_dark" else "wheel")
     }
 
     @Test fun decoSheet() {
@@ -104,16 +112,17 @@ class PanelShotsTest {
             "下雨" to Deco(umbrella = true), "很熱" to Deco(fan = true),
             "便利貼" to Deco(board = "買牛奶", boardColor = 0xFFFFF59D.toInt()), "倒數日" to Deco(board = "旅行 12天"),
             "口渴" to Deco(thirsty = true), "打字 A" to Deco(), "打字 B" to Deco(),
+            "思考 1" to Deco(thought = 1), "思考 2" to Deco(thought = 2), "思考 3" to Deco(thought = 3),
         )
         val px = 10f
         val cw = (PetPainter.GW + 2) * px; val ch = (PetPainter.GH + 4) * px
         val cols = 6
-        val bmp = Bitmap.createBitmap((cw * cols).toInt(), (ch * 2).toInt(), Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap((cw * cols).toInt(), (ch * 3).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp); c.drawColor(Color.rgb(241, 236, 228))
         val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; color = Color.DKGRAY; textAlign = android.graphics.Paint.Align.CENTER }
         decos.forEachIndexed { i, (name, d) ->
             val x = (i % cols) * cw; val y = (i / cols) * ch
-            val pose = when (name) { "打字 A" -> Pose.TYPE_A; "打字 B" -> Pose.TYPE_B; else -> Pose.IDLE_A }
+            val pose = when (name) { "打字 A" -> Pose.TYPE_A; "打字 B" -> Pose.TYPE_B; "思考 1", "思考 2", "思考 3" -> Pose.THINK; else -> Pose.IDLE_A }
             c.save(); c.translate(x + px, y + px)
             PetPainter.draw(c, cfg, null, pose, PetPainter.GW * px, PetPainter.GH * px, -1, 0f, d)
             c.restore()

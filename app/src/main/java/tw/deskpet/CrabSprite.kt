@@ -5,7 +5,7 @@ import android.graphics.Color
 import android.graphics.Paint
 
 /** 姿勢：決定畫哪一格動畫 */
-enum class Pose { IDLE_A, IDLE_B, WALK_A, WALK_B, SLEEP, HAPPY, TYPE_A, TYPE_B }
+enum class Pose { IDLE_A, IDLE_B, WALK_A, WALK_B, SLEEP, HAPPY, TYPE_A, TYPE_B, THINK }
 
 /**
  * 內建的像素螃蟹。每一格是 16×11 的字元圖：
@@ -79,6 +79,21 @@ object CrabSprite {
         ".GGGGGGGGGGGGGG.",
     )
 
+    /** 思考：抬頭往上看、右鉗托腮、左鉗放在鍵盤上 */
+    private val THINK = listOf(
+        "......P..P......",
+        "......D..D......",
+        "......D..D......",
+        "....BBBBBBBB....",
+        "...BBBBBBBBBB...",
+        "...BBKBBBBKBB.CC",
+        "..DBBBBBMBBBBDCC",
+        ".CCDBBBBBBBBD...",
+        ".CCGGGGGGGGGGGG.",
+        ".GWGWGWGWGWGWGW.",
+        ".GGGGGGGGGGGGGG.",
+    )
+
     val frames: Map<Pose, List<String>> = mapOf(
         Pose.IDLE_A to TOP_OPEN + BODY + LEGS_A,
         Pose.IDLE_B to TOP_CLOSED + BODY + LEGS_A,
@@ -88,6 +103,7 @@ object CrabSprite {
         Pose.HAPPY to TOP_OPEN + BODY_HAPPY + LEGS_B,
         Pose.TYPE_A to TYPE,
         Pose.TYPE_B to TYPE.map { it.reversed() },
+        Pose.THINK to THINK,
     )
 
     fun shade(color: Int, f: Float): Int = Color.argb(

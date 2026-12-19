@@ -17,6 +17,10 @@ data class Reminder(val id: Long, val text: String, val at: Long, val repeat: St
 }
 data class Note(val id: Long, val text: String)
 data class Countdown(val id: Long, val name: String, val date: LocalDate, val yearly: Boolean)
+/** 幫我決定的一組選項 */
+data class DecideList(val id: Long, val name: String, val options: String) {
+    fun optionList() = options.lines().map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 /** 配件：需要多少親密度才解鎖 */
 enum class Accessory(val id: String, val label: String, val need: Int) {
@@ -50,6 +54,16 @@ object DateMath {
         return t
     }
 
+    /** 抽一個選項；noRepeat 時跳過抽過的，全部抽過就重來。回傳 (結果, 新的已抽集合) */
+    fun draw(options: List<String>, drawn: Set<String>, noRepeat: Boolean, rnd: kotlin.random.Random = kotlin.random.Random): Pair<String?, Set<String>> {
+        if (options.isEmpty()) return null to drawn
+        if (!noRepeat) return options.random(rnd) to drawn
+        val left = options.filter { it !in drawn }.ifEmpty { options }
+        val base = if (left.size == options.size) emptySet() else drawn
+        val pick = left.random(rnd)
+        return pick to (base + pick)
+    }
+
     /** 到現在這個時間，照理該喝幾杯（8 點到 22 點平均分配） */
     fun expectedCups(goal: Int, hour: Int): Int =
         (goal * ((hour - 8).coerceIn(0, 14) / 14f)).toInt()
@@ -68,7 +82,13 @@ object PetData {
     var pinnedNote by mutableLongStateOf(-1L)
     val countdowns = mutableStateListOf<Countdown>()
     var holdCountdown by mutableStateOf(true)
-    var decideOptions by mutableStateOf("火鍋\n拉麵\n便當\n滷肉飯\n義大利麵")
+    val decideLists = mutableStateListOf<DecideList>()
+    var currentList by mutableLongStateOf(0L)
+    var noRepeat by mutableStateOf(false)
+    /** 各清單已經抽過的選項（不重複模式用） */
+    val drawn = mutableMapOf<Long, Set<String>>()
+    /** 作息：今天已經做過的事（例如 "morning:2026-12-19"） */
+    val routineDone = mutableSetOf<String>()
     var waterDate by mutableStateOf("")
     var waterCupsRaw by mutableIntStateOf(0)
     var affection by mutableIntStateOf(0)
@@ -99,7 +119,24 @@ object PetData {
         }
         pinnedNote = p.getLong("pinnedNote", -1L)
         holdCountdown = p.getBoolean("holdCountdown", true)
-        decideOptions = p.getString("decideOptions", decideOptions) ?: decideOptions
+        runCatching {
+            JSONArray(p.getString("decideLists", "[]")).forEachObj {
+                decideLists += DecideList(it.getLong("id"), it.getString("name"), it.getString("options"))
+            }
+            val d = JSONObject(p.getString("drawn", "{}"))
+            d.keys().forEach { k -> val a = d.getJSONArray(k); drawn[k.toLong()] = (0 until a.length()).map { a.getString(it) }.toSet() }
+            val r = JSONArray(p.getString("routineDone", "[]")); for (i in 0 until r.length()) routineDone += r.getString(i)
+        }
+        if (decideLists.isEmpty()) {
+            // 舊版只有一組選項，搬進「午餐」
+            val old = p.getString("decideOptions", null)
+            decideLists += DecideList(1, "🍜 午餐", old ?: "火鍋\n拉麵\n便當\n滷肉飯\n義大利麵")
+            decideLists += DecideList(2, "🥤 飲料", "珍珠奶茶\n紅茶\n綠茶\n咖啡\n果汁\n水就好")
+            decideLists += DecideList(3, "🗺️ 週末去哪", "爬山\n看電影\n逛街\n咖啡廳\n在家耍廢")
+            decideLists += DecideList(4, "🧹 誰做家事", "我\n你\n猜拳決定")
+        }
+        currentList = p.getLong("currentList", decideLists.first().id)
+        noRepeat = p.getBoolean("noRepeat", false)
         waterDate = p.getString("waterDate", "") ?: ""
         waterCupsRaw = p.getInt("waterCups", 0)
         affection = p.getInt("affection", 0)
@@ -126,7 +163,13 @@ object PetData {
             .putString("countdowns", cs.toString())
             .putLong("pinnedNote", pinnedNote)
             .putBoolean("holdCountdown", holdCountdown)
-            .putString("decideOptions", decideOptions)
+            .putString("decideLists", JSONArray().apply {
+                decideLists.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("options", it.options)) }
+            }.toString())
+            .putLong("currentList", currentList)
+            .putBoolean("noRepeat", noRepeat)
+            .putString("drawn", JSONObject().apply { drawn.forEach { (k, v) -> put(k.toString(), JSONArray(v.toList())) } }.toString())
+            .putString("routineDone", JSONArray(routineDone.filter { it.endsWith(today()) }).toString())
             .putString("waterDate", waterDate)
             .putInt("waterCups", waterCupsRaw)
             .putInt("affection", affection)
@@ -144,6 +187,43 @@ object PetData {
 
     fun addReminder(ctx: Context, r: Reminder) { reminders += r; save(ctx); Reminders.schedule(ctx, r) }
     fun removeReminder(ctx: Context, r: Reminder) { reminders.removeAll { it.id == r.id }; save(ctx); Reminders.cancel(ctx, r) }
+
+    // ---- 幫我決定 ----
+    fun current(): DecideList? = decideLists.find { it.id == currentList } ?: decideLists.firstOrNull()
+    fun updateList(ctx: Context, l: DecideList) {
+        val i = decideLists.indexOfFirst { it.id == l.id }
+        if (i >= 0) { if (decideLists[i].options != l.options) drawn.remove(l.id); decideLists[i] = l }
+        save(ctx)
+    }
+    fun addList(ctx: Context, name: String) {
+        val l = DecideList(System.currentTimeMillis(), name, "")
+        decideLists += l; currentList = l.id; save(ctx)
+    }
+    fun removeList(ctx: Context, l: DecideList) {
+        decideLists.removeAll { it.id == l.id }; drawn.remove(l.id)
+        if (decideLists.isEmpty()) decideLists += DecideList(System.currentTimeMillis(), "清單", "")
+        currentList = decideLists.first().id; save(ctx)
+    }
+    /** 從目前清單抽一個 */
+    fun drawFromCurrent(ctx: Context): String? {
+        val l = current() ?: return null
+        val (pick, set) = DateMath.draw(l.optionList(), drawn[l.id] ?: emptySet(), noRepeat)
+        drawn[l.id] = set; save(ctx)
+        return pick
+    }
+
+    /** 作息：今天還沒做過就標記並回傳 true */
+    fun once(ctx: Context, key: String): Boolean {
+        val k = "$key:${today()}"
+        if (k in routineDone) return false
+        routineDone += k; save(ctx); return true
+    }
+
+    /** 重新從儲存讀一次（匯入備份後用） */
+    fun reload(ctx: Context) {
+        reminders.clear(); notes.clear(); countdowns.clear(); decideLists.clear(); drawn.clear(); routineDone.clear()
+        loaded = false; load(ctx)
+    }
 
     fun addNote(ctx: Context, text: String) {
         val n = Note(System.currentTimeMillis(), text)

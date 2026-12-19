@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -40,49 +41,24 @@ interface PanelHost {
 }
 
 val Orange = Color(0xFFD9622B)
-private val Cream = Color(0xFFF1ECE4)
 
 @Composable
-fun PetTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = lightColorScheme(primary = Orange, secondary = Color(0xFF2E7D6B)), content = content)
+fun PetTheme(dark: Boolean = false, content: @Composable () -> Unit) = MaterialTheme(
+    colorScheme = if (dark) darkColorScheme(
+        primary = Color(0xFFFF8A50), onPrimary = Color(0xFF3B1500), secondary = Color(0xFF80CBC4),
+        surface = Color(0xFF1E1B1A), surfaceVariant = Color(0xFF2E2926), background = Color(0xFF141211),
+        surfaceContainer = Color(0xFF221F1D), surfaceContainerHigh = Color(0xFF2A2624), surfaceContainerHighest = Color(0xFF332E2B),
+        secondaryContainer = Color(0xFF5A3A28),
+    ) else lightColorScheme(
+        primary = Orange, secondary = Color(0xFF2E7D6B), surfaceVariant = Color(0xFFF1ECE4),
+        secondaryContainer = Color(0xFFFBD9C6),
+    ),
+    content = content,
+)
 
-// ================= 功能輪盤 =================
-
-/**
- * 全螢幕半透明背景，按鈕以扇形排在寵物左側。
- * @param cx, cy 寵物中心（dp）
- */
-@Composable
-fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val grow by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, label = "grow")
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * grow)).clickable(onClick = onClose)) {
-        val n = items.size
-        val radius = maxOf(110, 25 * (n - 1)).dp   // 項目多就把圈拉大，避免擠在一起
-        val size = 58.dp
-        items.forEachIndexed { i, item ->
-            // 從上方 (100°) 到下方 (260°) 平均分布，0° 是右邊
-            val deg = if (n == 1) 180.0 else 100.0 + 160.0 * i / (n - 1)
-            val rad = Math.toRadians(deg)
-            val x = cx + radius * grow * cos(rad).toFloat() - size / 2
-            val y = cy - radius * grow * sin(rad).toFloat() - size / 2
-            Column(
-                Modifier.offset(x, y).size(size).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White)
-                    .clickable { onPick(item) },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
-                Text(item.icon, fontSize = 20.sp)
-                Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
-        Box(
-            Modifier.offset(cx - 19.dp - radius * grow * 0.45f, cy - 19.dp).size(38.dp).shadow(4.dp, CircleShape).clip(CircleShape)
-                .background(Color.White).clickable(onClick = onClose),
-            contentAlignment = Alignment.Center,
-        ) { Text("✕", fontSize = 15.sp) }
-    }
-}
+private val Cream @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+private val Muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val dark @Composable get() = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
 // ================= 面板外框 =================
 
@@ -91,7 +67,7 @@ fun PanelFrame(item: MenuItem, host: PanelHost, content: @Composable ColumnScope
     Card(
         Modifier.width(296.dp).padding(6.dp),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(8.dp),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,11 +119,11 @@ private fun SmallBtn(t: String, onClick: () -> Unit) =
 
 @Composable
 private fun ListRow(main: String, sub: String, onDelete: () -> Unit) {
-    HorizontalDivider(color = Color(0xFFEEEEEE))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(main, Modifier.weight(1f), fontSize = 13.sp, maxLines = 2)
-        Text(sub, color = Color.Gray, fontSize = 12.sp)
-        Text("✕", color = Color.Gray, modifier = Modifier.clip(CircleShape).clickable(onClick = onDelete).padding(6.dp))
+        Text(sub, color = Muted, fontSize = 12.sp)
+        Text("✕", color = Muted, modifier = Modifier.clip(CircleShape).clickable(onClick = onDelete).padding(6.dp))
     }
 }
 
@@ -213,15 +189,15 @@ fun CalcPanel(host: PanelHost) {
     var expr by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf("0") }
     val clip = LocalClipboardManager.current
-    Text(expr.ifEmpty { " " }, Modifier.fillMaxWidth(), textAlign = TextAlign.End, color = Color.Gray, fontSize = 13.sp, maxLines = 1)
+    Text(expr.ifEmpty { " " }, Modifier.fillMaxWidth(), textAlign = TextAlign.End, color = Muted, fontSize = 13.sp, maxLines = 1)
     Text(shown, Modifier.fillMaxWidth(), textAlign = TextAlign.End, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     val keys = listOf("C", "⌫", "%", "÷", "7", "8", "9", "×", "4", "5", "6", "−", "1", "2", "3", "+", "0", ".", "📋", "=")
     keys.chunked(4).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             row.forEach { k ->
                 val op = k in listOf("%", "÷", "×", "−", "+")
-                val bg = when { k == "=" -> Orange; op -> Color(0xFFFBD9C6); else -> Cream }
-                val fg = when { k == "=" -> Color.White; op -> Color(0xFFB8461A); else -> Color.Black }
+                val bg = when { k == "=" -> Orange; op -> MaterialTheme.colorScheme.secondaryContainer; else -> Cream }
+                val fg = when { k == "=" -> Color.White; op -> if (dark) Color(0xFFFFB08A) else Color(0xFFB8461A); else -> MaterialTheme.colorScheme.onSurface }
                 Box(
                     Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp)).background(bg).clickable {
                         when (k) {
@@ -252,7 +228,7 @@ fun NotePanel(host: PanelHost) {
         Spacer(Modifier.width(6.dp))
         Button(onClick = { PetData.addNote(ctx, text.trim()); host.say("我幫你拿著 📝"); text = "" }, enabled = text.isNotBlank()) { Text("貼") }
     }
-    Text("選一張讓牠拿著，點寵物就會唸出來。", fontSize = 11.sp, color = Color.Gray)
+    Text("選一張讓牠拿著，點寵物就會唸出來。", fontSize = 11.sp, color = Muted)
     Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
         PetData.notes.forEach { n ->
             val pinned = PetData.pinnedNote == n.id
@@ -263,7 +239,7 @@ fun NotePanel(host: PanelHost) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (pinned) "📌" else "　", fontSize = 13.sp)
-                Text(n.text, Modifier.weight(1f).padding(start = 4.dp), fontSize = 13.sp)
+                Text(n.text, Modifier.weight(1f).padding(start = 4.dp), fontSize = 13.sp, color = Color.Black)
                 TextButton(onClick = { PetData.removeNote(ctx, n); host.say("撕掉了！") }, contentPadding = PaddingValues(4.dp)) { Text("撕掉", fontSize = 12.sp) }
             }
         }
@@ -272,6 +248,7 @@ fun NotePanel(host: PanelHost) {
 
 // ================= 🎲 幫我決定 =================
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DecidePanel(host: PanelHost) {
     val ctx = LocalContext.current
@@ -283,14 +260,10 @@ fun DecidePanel(host: PanelHost) {
     }
     when (tab) {
         0 -> {
-            OutlinedTextField(
-                PetData.decideOptions, { PetData.decideOptions = it; PetData.save(ctx) },
-                label = { Text("選項（一行一個）") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth(),
-            )
+            DecideListEditor()
             Button(onClick = {
-                val opts = PetData.decideOptions.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                result = opts.randomOrNull() ?: ""
-                if (result.isNotEmpty()) { host.cheer(); host.say("就決定是…$result！") }
+                result = PetData.drawFromCurrent(ctx) ?: ""
+                if (result.isNotEmpty()) { host.cheer(); host.say("就決定是…$result！") } else host.say("清單是空的耶")
             }, modifier = Modifier.fillMaxWidth()) { Text("幫我抽！") }
         }
         1 -> {
@@ -307,7 +280,45 @@ fun DecidePanel(host: PanelHost) {
             host.cheer(); host.say(result)
         }, modifier = Modifier.fillMaxWidth()) { Text("擲硬幣") }
     }
-    if (result.isNotEmpty()) Text(result, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Orange)
+    if (result.isNotEmpty()) Text(result, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+}
+
+/** 選清單、改選項、新增／改名／刪除清單（面板和設定頁共用） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DecideListEditor() {
+    val ctx = LocalContext.current
+    val cur = PetData.current()
+    var naming by remember { mutableStateOf<String?>(null) }   // null = 沒在輸入；"" 開頭 = 新增；否則改名
+    var renameMode by remember { mutableStateOf(false) }
+    Text("清單", fontSize = 11.sp, color = Muted)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        PetData.decideLists.forEach { l -> Chip(l.name, l.id == cur?.id) { PetData.currentList = l.id; PetData.save(ctx); naming = null } }
+        Chip("＋ 新增", false) { naming = ""; renameMode = false }
+    }
+    if (naming != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(naming!!, { naming = it }, placeholder = { Text(if (renameMode) "新名字" else "清單名稱，例如：🍰 甜點") }, singleLine = true, modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+            val name = naming!!.trim()
+            if (name.isNotEmpty()) {
+                if (renameMode && cur != null) PetData.updateList(ctx, cur.copy(name = name)) else PetData.addList(ctx, name)
+            }
+            naming = null
+        }) { Text("好") }
+    }
+    if (cur != null) {
+        OutlinedTextField(
+            cur.options, { PetData.updateList(ctx, cur.copy(options = it)) },
+            label = { Text("選項（一行一個）") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { naming = cur.name; renameMode = true }, contentPadding = PaddingValues(4.dp)) { Text("✏️ 改名", fontSize = 12.sp) }
+            TextButton(onClick = { PetData.removeList(ctx, cur) }, contentPadding = PaddingValues(4.dp)) { Text("🗑️ 刪除這組", fontSize = 12.sp) }
+            Spacer(Modifier.weight(1f))
+            Checkbox(PetData.noRepeat, { PetData.noRepeat = it; PetData.save(ctx) }, Modifier.size(32.dp))
+            Text("不重複", fontSize = 12.sp)
+        }
+    }
 }
 
 // ================= 💧 喝水 =================
@@ -328,7 +339,7 @@ fun WaterPanel(host: PanelHost, goal: Int) {
         }, modifier = Modifier.weight(1f)) { Text("+1 杯") }
         OutlinedButton(onClick = { PetData.drink(ctx, -1) }) { Text("少記一杯") }
     }
-    Text("喝太少的話，牠會變得乾巴巴、沒什麼顏色喔。", fontSize = 11.sp, color = Color.Gray)
+    Text("喝太少的話，牠會變得乾巴巴、沒什麼顏色喔。", fontSize = 11.sp, color = Muted)
 }
 
 // ================= 🍤 餵食與親密度 =================
@@ -345,16 +356,16 @@ fun FeedPanel(host: PanelHost) {
     if (next != null) {
         val prev = Accessory.entries.lastOrNull { pts >= it.need }?.need ?: 0
         LinearProgressIndicator({ (pts - prev) / (next.need - prev).toFloat() }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
-        Text("再 ${next.need - pts} 點解鎖 ${next.label}", fontSize = 12.sp, color = Color.Gray)
-    } else Text("全部配件都解鎖了！", fontSize = 12.sp, color = Color.Gray)
-    Text("摸摸牠、餵食、喝水都會增加親密度。", fontSize = 11.sp, color = Color.Gray)
+        Text("再 ${next.need - pts} 點解鎖 ${next.label}", fontSize = 12.sp, color = Muted)
+    } else Text("全部配件都解鎖了！", fontSize = 12.sp, color = Muted)
+    Text("摸摸牠、餵食、喝水都會增加親密度。", fontSize = 11.sp, color = Muted)
     HorizontalDivider()
     Text("配件", fontWeight = FontWeight.Bold)
     Accessory.entries.forEach { a ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) Color.Black else Color.LightGray)
+            Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) MaterialTheme.colorScheme.onSurface else Muted.copy(alpha = 0.5f))
             if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it); if (it) host.say("好看嗎？✨") })
-            else Text("🔒 ${a.need}", color = Color.Gray, fontSize = 12.sp)
+            else Text("🔒 ${a.need}", color = Muted, fontSize = 12.sp)
         }
     }
 }
