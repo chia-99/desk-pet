@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -45,6 +46,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     companion object {
         const val ACTION_STOP = "tw.deskpet.STOP"
+        const val ACTION_WAKE = "tw.deskpet.WAKE"
         private const val CHANNEL = "pet"
         private const val NOTI_ID = 1
         /** 給設定頁顯示「執行中」用 */
@@ -65,31 +67,43 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var lastFrameNs = 0L
     private val density get() = resources.displayMetrics.density
     private val main = Handler(Looper.getMainLooper())
+    private var hiddenForFullscreen = false
 
-    // 電量
+    private fun nowMin(): Int = LocalTime.now().let { it.hour * 60 + it.minute }
+    private fun quietNow() = cfg.quiet && PetConfig.inRange(nowMin(), cfg.quietStart, cfg.quietEnd)
+    private fun nightNow() = cfg.routine && PetConfig.inRange(nowMin(), cfg.night, cfg.morning)
+    private fun dark(): Boolean = when (cfg.theme) {
+        "dark" -> true
+        "light" -> false
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    // 電量、解鎖
     private var batteryLow = false
     private var charging = false
-    private val batteryReceiver = object : BroadcastReceiver() {
+    private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_POWER_CONNECTED -> if (cfg.battery) announce("開飯囉！⚡ 好飽～", cheer = true)
+                Intent.ACTION_POWER_CONNECTED -> if (cfg.battery && !quietNow()) announce("開飯囉！⚡ 好飽～")
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
                     val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
                     charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
-                    val low = level <= 15 && !charging
-                    if (low && !batteryLow && cfg.battery) announce("沒電了…快幫我充電 🪫")
+                    val low = level <= cfg.batteryLow && !charging
+                    if (low && !batteryLow && cfg.battery && !quietNow()) announce("沒電了…快幫我充電 🪫")
                     batteryLow = low
                 }
+                Intent.ACTION_USER_PRESENT -> morningGreeting()
             }
         }
     }
 
-    // 每分鐘檢查一次：天氣、倒數日
+    // 每分鐘檢查一次：天氣、倒數日、作息
     private val minuteTick = object : Runnable {
         override fun run() {
             if (cfg.weather) Weather.refresh(this@PetService)
-            checkCountdownToday()
+            if (!quietNow()) checkCountdownToday()
+            routineTick()
             main.postDelayed(this, 60_000)
         }
     }
@@ -106,7 +120,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        when (intent?.action) {
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_WAKE -> { main.post { pets.forEach { it.wakeUp() } }; return START_STICKY }
+        }
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(NOTI_ID, n)
@@ -116,8 +133,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             running.value = true
             instance = this
             prefs.registerOnSharedPreferenceChangeListener(this)
-            registerReceiver(batteryReceiver, IntentFilter().apply {
-                addAction(Intent.ACTION_BATTERY_CHANGED); addAction(Intent.ACTION_POWER_CONNECTED)
+            registerReceiver(receiver, IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED); addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_USER_PRESENT)
             })
             syncPets()
             lastFrameNs = 0L
@@ -131,13 +148,18 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         Choreographer.getInstance().removeFrameCallback(this)
         main.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(this)
-        runCatching { unregisterReceiver(batteryReceiver) }
+        runCatching { unregisterReceiver(receiver) }
         closeWheel(); closePanel(); hideZone()
         pets.forEach { it.remove() }
         pets.clear()
         running.value = false
         instance = null
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        pets.forEach { it.styleBubble() }   // 系統切換深色模式
     }
 
     override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
@@ -152,12 +174,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun syncPets() {
         while (pets.size > cfg.count) pets.removeAt(pets.size - 1).remove()
         while (pets.size < cfg.count) pets += Pet(pets.size)
-        pets.forEach { it.applyConfig() }
+        pets.forEach { it.applyConfig(); it.styleBubble() }
     }
 
-    /** 提醒、充電等事件：第一隻寵物跳起來說話 */
+    /** 提醒、充電等事件：第一隻寵物醒來、跳起來說話 */
     fun announce(text: String, cheer: Boolean = true) = main.post {
-        pets.firstOrNull()?.let { if (cheer) it.brain.poke(); it.say(text, 5f) }
+        pets.firstOrNull()?.let {
+            it.wakeUp()
+            if (cheer) it.brain.poke()
+            it.say(text, cfg.bubbleSec + 2f)
+        }
     }
 
     private fun checkCountdownToday() {
@@ -167,6 +193,26 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (PetData.celebrated == key) return
         PetData.celebrated = key; PetData.save(this)
         announce("今天就是「${c.name}」！🎉")
+    }
+
+    // ---- 早晚作息 ----
+    private fun morningGreeting() {
+        if (!cfg.routine || quietNow()) return
+        val now = nowMin()
+        if (now < cfg.morning || now >= 11 * 60) return
+        if (!PetData.once(this, "morning")) return
+        val w = if (cfg.weather) Weather.now?.describe()?.let { "\n$it" } ?: "" else ""
+        announce("早安！今天也一起加油 ☀️$w")
+    }
+
+    private fun routineTick() {
+        if (!cfg.routine) return
+        val now = nowMin()
+        if (!quietNow()) {
+            if (now in cfg.lunch until cfg.lunch + 30 && PetData.once(this, "lunch")) announce("中午了，該吃飯囉 🍱 我也餓了～")
+            if (now in cfg.dinner until cfg.dinner + 30 && PetData.once(this, "dinner")) announce("晚餐時間到 🍲 吃飽才有力氣！")
+        }
+        if (nightNow() && now >= cfg.night && PetData.once(this, "night") && !quietNow()) announce("呼啊～好睏…晚安 🌙", cheer = false)
     }
 
     // ---- 螢幕範圍 ----
@@ -184,15 +230,24 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun thirsty(): Boolean =
         PetData.waterCups < DateMath.expectedCups(cfg.waterGoal, LocalTime.now().hour) - 1
 
-    private fun params() = PetBrain.Params(
-        speed = cfg.speed * density,
-        activity = cfg.activity / 100f,
-        gravity = cfg.gravity,
-        sleepy = cfg.sleepy,
-        chatty = cfg.chatty,
-        g = 1100f * density,
-        tired = cfg.battery && batteryLow,
-    )
+    private fun params(): PetBrain.Params {
+        val quiet = quietNow()
+        return PetBrain.Params(
+            speed = cfg.speed * density,
+            activity = cfg.activity / 100f,
+            gravity = cfg.gravity,
+            sleepy = cfg.sleepy,
+            chatty = cfg.chatty && !quiet,
+            g = 1100f * density,
+            tired = cfg.battery && batteryLow,
+            sleepAfter = cfg.sleepAfter.toFloat(),
+            sleepLen = cfg.sleepLen.toFloat(),
+            night = nightNow(),
+            chatRate = listOf(0.4f, 1f, 2.2f)[cfg.chatFreq.coerceIn(0, 2)],
+            edgeHide = cfg.edgeHide,
+            edgeOut = cfg.edgeOut * 60f,
+        )
+    }
 
     /** 依照資料決定配件與狀態 */
     private fun deco(): Deco {
@@ -220,9 +275,23 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         lastFrameNs = frameTimeNanos
         val (sw, floor) = screenSize()
         val p = params()
-        val d = deco()
-        val kb = if (cfg.typingDodge && wheel == null) KeyboardWatcher.keyboardTop else -1
-        pets.forEachIndexed { i, pet -> pet.update(dt, sw, floor, p, d, kb, i) }
+
+        // 全螢幕（影片、遊戲）時整個躲起來，結束後從邊緣走回來
+        val fs = cfg.fullscreenHide && KeyboardWatcher.fullscreen && wheel == null && panel == null
+        if (fs != hiddenForFullscreen) {
+            hiddenForFullscreen = fs
+            pets.forEachIndexed { i, pet ->
+                pet.setShown(!fs)
+                if (!fs && pet.brain.state != PetState.STANDBY && pet.brain.state != PetState.HIDDEN) {
+                    pet.brain.enterFrom(if (i % 2 == 0) 1 else -1, sw, p)
+                }
+            }
+        }
+        if (!fs) {
+            val d = deco()
+            val kb = if (cfg.typingDodge && wheel == null) KeyboardWatcher.keyboardTop else -1
+            pets.forEachIndexed { i, pet -> pet.update(dt, sw, floor, p, d, kb, i) }
+        }
         if (running.value) Choreographer.getInstance().postFrameCallback(this)
     }
 
@@ -232,13 +301,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val view = PetView(this)
         val lp = overlayParams(touchable = true)
         val bubble = TextView(this@PetService).apply {
-            setTextColor(Color.BLACK)
-            textSize = 13f
             val pad = (8 * density).toInt()
             setPadding(pad, pad / 2, pad, pad / 2)
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE); cornerRadius = 12 * density; setStroke((1 * density).toInt(), 0xFF999999.toInt())
-            }
             visibility = View.GONE
         }
         val bubbleLp = overlayParams(touchable = false).apply {
@@ -246,8 +310,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
         var bubbleUntil = 0f
         var clock = 0f
+        var lastTouch = 0f
         var deco = Deco()
         var scale = 1f
+        private var passThrough = false
 
         init {
             val (sw, _) = screenSize()
@@ -257,19 +323,61 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             wm.addView(bubble, bubbleLp)
         }
 
+        fun styleBubble() {
+            val dk = dark()
+            bubble.setTextColor(if (dk) 0xFFEDE6E1.toInt() else Color.BLACK)
+            bubble.textSize = cfg.bubbleSize.toFloat()
+            bubble.background = GradientDrawable().apply {
+                setColor(if (dk) 0xFF2B2622.toInt() else Color.WHITE)
+                cornerRadius = 12 * density
+                setStroke((1 * density).toInt(), if (dk) 0xFF6D625A.toInt() else 0xFF999999.toInt())
+            }
+        }
+
         fun applyConfig() {
             val (w, h) = PetPainter.boxSize(cfg, density, scale)
             brain.w = w.toFloat(); brain.h = h.toFloat()
             lp.width = w; lp.height = h
-            view.alpha = (cfg.alpha / 100f) * (if (scale < 1f) 0.85f else 1f)
+            view.alpha = when {
+                brain.state == PetState.STANDBY -> cfg.standbyAlpha / 100f
+                scale < 1f -> (cfg.alpha / 100f) * 0.85f
+                else -> cfg.alpha / 100f
+            }
+            // 待機＋點擊穿透：視窗不接收觸控
+            val pass = brain.state == PetState.STANDBY && cfg.standbyPass
+            if (pass != passThrough) {
+                passThrough = pass
+                lp.flags = if (pass) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
             safeUpdate(view, lp)
             view.invalidate()
         }
 
-        fun say(text: String, seconds: Float = 2.5f) {
+        fun setShown(shown: Boolean) {
+            view.visibility = if (shown) View.VISIBLE else View.GONE
+            if (!shown) bubble.visibility = View.GONE
+        }
+
+        fun say(text: String, seconds: Float = cfg.bubbleSec.toFloat()) {
             bubble.text = text
             bubble.visibility = View.VISIBLE
             bubbleUntil = clock + seconds
+        }
+
+        fun touched() { lastTouch = clock }
+
+        fun standby() { brain.standby(); bubble.visibility = View.GONE; applyConfig() }
+
+        /** 從待機或躲藏中叫出來 */
+        fun wakeUp() {
+            val (sw, _) = screenSize()
+            when (brain.state) {
+                PetState.STANDBY -> { brain.wake(); applyConfig(); say("我醒啦！") }
+                PetState.HIDDEN -> brain.comeOut(sw)
+                else -> Unit
+            }
+            touched()
         }
 
         /** 自言自語：依狀態挑一句 */
@@ -277,8 +385,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             val moods = buildList {
                 if (cfg.battery && batteryLow) add("好累…快沒電了 🪫")
                 if (deco.thirsty) add("口渴…該喝水了 💧")
-                if (PetData.hungry()) add("肚子餓了… 🍤")
-                if (cfg.weather) Weather.now?.let { if (it.rain) add("外面在下雨耶 ☔") ; if (it.hot) add("好熱喔… 🥵") }
+                if (cfg.hungry && PetData.hungry()) add("肚子餓了… 🍤")
+                if (cfg.weather) Weather.now?.let { if (it.rain) add("外面在下雨耶 ☔"); if (it.hot) add("好熱喔… 🥵") }
             }
             if (moods.isNotEmpty() && Random.nextFloat() < 0.6f) return moods.random()
             return cfg.phraseList().randomOrNull()
@@ -291,43 +399,75 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             return chatter() ?: "♥"
         }
 
+        /** 執行手勢對應的動作 */
+        fun perform(a: GestureAction) {
+            touched()
+            when (a) {
+                GestureAction.TALK -> { brain.poke(); PetData.poked(this@PetService); say(tapLine()) }
+                GestureAction.MENU -> openWheel(this, fromZone = false)
+                GestureAction.DECIDE -> {
+                    val r = PetData.drawFromCurrent(this@PetService)
+                    brain.poke(); say(if (r != null) "就決定是…$r！" else "清單是空的耶")
+                }
+                GestureAction.WATER -> {
+                    PetData.drink(this@PetService, 1); brain.poke()
+                    say("咕嚕咕嚕～今天第 ${PetData.waterCups} 杯 💧")
+                }
+                GestureAction.WEATHER -> say(if (!cfg.weather) "到設定打開天氣，我就能告訴你喔" else Weather.now?.describe() ?: "還在查天氣，等我一下…")
+                GestureAction.NOTE -> say(PetData.notes.find { it.id == PetData.pinnedNote }?.let { "📝 ${it.text}" } ?: "現在沒有便利貼喔")
+                GestureAction.STANDBY -> standby()
+                GestureAction.NONE -> Unit
+            }
+        }
+
         fun update(dt: Float, sw: Float, floor: Float, p: PetBrain.Params, d: Deco, kbTop: Int, index: Int) {
             clock += dt
-            deco = d
+            val st = brain.state
+
+            // ---- 閒置太久自動待機 ----
+            if (cfg.autoStandby > 0 && clock - lastTouch > cfg.autoStandby * 60f &&
+                (st == PetState.IDLE || st == PetState.SLEEP || st == PetState.WALK)) standby()
 
             // ---- 打字避讓 ----
-            val wantType = kbTop > 0 && brain.state != PetState.DRAGGED
-            if (wantType != (scale < 1f)) {
-                scale = if (wantType) 0.6f else 1f
-                applyConfig()
-            }
+            val wantType = kbTop > 0 && st != PetState.DRAGGED && st != PetState.STANDBY && st != PetState.HIDDEN
+            val wantScale = if (wantType) cfg.kbScale / 100f else 1f
+            if (wantScale != scale) { scale = wantScale; applyConfig() }
             if (wantType) {
-                val tx = sw - (index + 1) * (brain.w + 4 * density)
+                val gap = 4 * density
+                val tx = if (cfg.kbRight) sw - (index + 1) * (brain.w + gap) else gap + index * (brain.w + gap)
                 val ty = kbTop - 64 * density - brain.h      // 讓開輸入列
                 if (brain.state == PetState.TYPING) brain.moveTypingSpot(tx, ty) else brain.startTyping(tx, ty)
                 val rate = KeyboardWatcher.typingRate()
-                brain.typingInterval = if (rate <= 0f) 0f else (0.35f / (1f + rate * 0.5f)).coerceIn(0.06f, 0.3f)
+                brain.typingInterval = when {
+                    rate > 0f && cfg.typeAnim -> (0.35f / (1f + rate * 0.5f)).coerceIn(0.06f, 0.3f)
+                    rate > 0f || !cfg.thinkAnim -> 1e6f      // 不播動畫：停在打字姿勢
+                    else -> 0f                               // 沒在打字：思考
+                }
             } else if (brain.state == PetState.TYPING) brain.stopTyping()
 
             brain.tick(dt, sw, floor, p)
-            if (brain.talkRequest) { brain.talkRequest = false; chatter()?.let { say(it) } }
+            deco = d.copy(thought = brain.thoughtDots())
+            if (brain.talkRequest) {
+                brain.talkRequest = false
+                if (brain.state != PetState.STANDBY && brain.state != PetState.HIDDEN) chatter()?.let { say(it) }
+            }
 
             lp.x = brain.x.toInt()
             lp.y = (brain.y - brain.hop).toInt()
             safeUpdate(view, lp)
             view.invalidate()
 
-            // 睡覺時一直冒 Zzz
-            if (brain.state == PetState.SLEEP) {
+            // 睡覺時一直冒 Zzz（待機時安安靜靜）
+            if (brain.state == PetState.SLEEP && !quietNow()) {
                 val z = "Z".repeat(1 + (clock * 1.5f).toInt() % 3) + "z…"
                 if (bubble.visibility != View.VISIBLE || bubble.text.startsWith("Z")) say(z, 0.3f)
             }
-            if (brain.state == PetState.TYPING && brain.typingInterval > 0f && bubble.visibility != View.VISIBLE) say("噠噠噠…", 0.6f)
             if (bubble.visibility == View.VISIBLE) {
-                if (clock > bubbleUntil) bubble.visibility = View.GONE
+                if (clock > bubbleUntil || brain.state == PetState.STANDBY) bubble.visibility = View.GONE
                 else {
                     bubble.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-                    val head = if (d.board != null || d.hat.isNotEmpty() || d.umbrella) 0f else PetPainter.HEADROOM * PetPainter.unitPx(cfg, density, scale)
+                    val head = if (deco.board != null || deco.hat.isNotEmpty() || deco.umbrella || deco.thought > 0) 0f
+                    else PetPainter.HEADROOM * PetPainter.unitPx(cfg, density, scale)
                     bubbleLp.x = (brain.x + brain.w / 2 - bubble.measuredWidth / 2).toInt().coerceIn(0, (sw - bubble.measuredWidth).toInt().coerceAtLeast(0))
                     bubbleLp.y = (lp.y + head - bubble.measuredHeight - 2 * density).toInt().coerceAtLeast(0)
                     safeUpdate(bubble, bubbleLp)
@@ -363,20 +503,21 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     // ================= 選單區（拖曳時出現） =================
     private var zone: ZoneView? = null
-    private val zoneR get() = 48 * density
+    private val zoneR get() = cfg.zoneSize * density
 
     private fun zoneCenter(): Pair<Float, Float> {
         val (sw, floor) = screenSize()
-        return Pair(sw - zoneR * 0.5f, floor / 2)
+        val x = if (cfg.zoneRight) sw - zoneR * 0.5f else zoneR * 0.5f
+        return Pair(x, (floor * cfg.zonePos / 100f).coerceIn(zoneR, floor - zoneR))
     }
 
     private fun showZone() {
         if (zone != null) return
         val (cx, cy) = zoneCenter()
-        val z = ZoneView(this, density)
+        val z = ZoneView(this, density, cfg.zoneRight)
         val lp = overlayParams(touchable = false).apply {
             width = (zoneR * 1.5f).toInt(); height = (zoneR * 2).toInt()
-            x = (cx - zoneR).toInt(); y = (cy - zoneR).toInt()
+            x = (if (cfg.zoneRight) cx - zoneR else 0f).toInt(); y = (cy - zoneR).toInt()
         }
         wm.addView(z, lp)
         zone = z
@@ -393,12 +534,19 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun onDragStart(pet: Pet) { if (cfg.menuItems().isNotEmpty()) showZone() }
     private fun onDragMove(pet: Pet) { zone?.hot = inZone(pet) }
-    /** 放開時在選單區裡就打開輪盤，回傳 true 表示寵物要停在原地 */
+    /** 放開時：在選單區裡就打開輪盤；貼著左右邊緣就躲起來。回傳 true 表示已處理 */
     private fun onDragEnd(pet: Pet): Boolean {
         val hit = zone != null && inZone(pet)
         hideZone()
-        if (hit) openWheel(pet)
-        return hit
+        if (hit) { openWheel(pet, fromZone = true); return true }
+        if (cfg.edgeHide) {
+            val (sw, _) = screenSize()
+            val c = pet.brain.x + pet.brain.w / 2
+            val edge = pet.brain.w * 0.3f
+            if (c < edge) { pet.brain.hide(-1, sw); return true }
+            if (c > sw - edge) { pet.brain.hide(1, sw); return true }
+        }
+        return false
     }
 
     // ================= 功能輪盤 =================
@@ -406,18 +554,25 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var wheelOwner: OverlayOwner? = null
     private var wheelPet: Pet? = null
 
-    private fun openWheel(pet: Pet) {
+    private fun openWheel(pet: Pet, fromZone: Boolean) {
         closeWheel()
-        val (cx, cy) = zoneCenter()
+        val items = cfg.menuItems()
+        if (items.isEmpty()) { pet.say("輪盤是空的，到設定裡挑幾個功能吧"); return }
+        val (sw, _) = screenSize()
         val b = pet.brain
         b.startDrag()
-        b.dragTo(cx - b.w * 0.75f, cy - b.h * 0.6f)
+        if (fromZone) {
+            val (cx, cy) = zoneCenter()
+            b.dragTo(if (cfg.zoneRight) cx - b.w * 0.75f else cx - b.w * 0.25f, cy - b.h * 0.6f)
+        }
         val owner = OverlayOwner()
         val pcx = (b.x + b.w / 2) / density
         val pcy = (b.y + b.h * 0.6f) / density
+        val fanLeft = b.x + b.w / 2 > sw / 2
+        val dk = dark()
         val v = owner.composeView(this) {
-            PetTheme {
-                Wheel(cfg.menuItems(), pcx.dp, pcy.dp, onPick = { item -> closeWheel(); openPanel(item) }, onClose = { closeWheel() })
+            PetTheme(dk) {
+                Wheel(items, pcx.dp, pcy.dp, onPick = { item -> closeWheel(); openPanel(item) }, onClose = { closeWheel() }, dark = dk, fanLeft = fanLeft)
             }
         }
         val lp = overlayParams(touchable = true).apply {
@@ -445,7 +600,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         closePanel()
         val owner = OverlayOwner()
         val host = object : PanelHost {
-            override fun say(text: String) { pets.firstOrNull()?.say(text, 3f) }
+            override fun say(text: String) { pets.firstOrNull()?.say(text, cfg.bubbleSec.toFloat()) }
             override fun cheer() { pets.firstOrNull()?.brain?.poke() }
             override fun close() = closePanel()
             override fun dragBy(dx: Float, dy: Float) {
@@ -453,7 +608,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 lp.x += dx.toInt(); lp.y += dy.toInt(); safeUpdate(v, lp)
             }
         }
-        val v = owner.composeView(this) { PetTheme { Panel(item, host, cfg.waterGoal) } }
+        val dk = dark()
+        val v = owner.composeView(this) { PetTheme(dk) { Panel(item, host, cfg.waterGoal) } }
         val (sw, _) = screenSize()
         val lp = overlayParams(touchable = true, focusable = item.focusable).apply {
             width = WindowManager.LayoutParams.WRAP_CONTENT; height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -470,18 +626,54 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         panel = null; panelOwner = null; panelLp = null
     }
 
-    // ================= 寵物本體：畫圖與拖曳／點擊 =================
+    // ================= 寵物本體：畫圖與手勢 =================
     @SuppressLint("ViewConstructor")
     private inner class PetView(private val pet: Pet) : View(this@PetService) {
         private var downX = 0f; private var downY = 0f
         private var offX = 0f; private var offY = 0f
         private var dragging = false
+        private var longFired = false
+        private var lastTapAt = 0L
         private var tracker: VelocityTracker? = null
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private val doubleWindow = 300L
+        private val longPress = Runnable { longFired = true; onLong() }
+        private val pendingSingle = Runnable { lastTapAt = 0L; onSingle() }
 
         override fun onDraw(canvas: Canvas) {
             val b = pet.brain
             PetPainter.draw(canvas, cfg, custom, b.pose(), width.toFloat(), height.toFloat(), b.facing, pet.clock, pet.deco)
+        }
+
+        private fun onSingle() {
+            when (pet.brain.state) {
+                PetState.STANDBY -> if (!cfg.wakeDouble) pet.wakeUp()
+                PetState.HIDDEN -> pet.wakeUp()
+                PetState.TYPING -> Unit
+                else -> pet.perform(GestureAction.of(cfg.tap))
+            }
+        }
+
+        private fun onDouble() {
+            when (pet.brain.state) {
+                PetState.STANDBY, PetState.HIDDEN -> pet.wakeUp()
+                PetState.TYPING -> Unit
+                else -> pet.perform(GestureAction.of(cfg.doubleTap))
+            }
+        }
+
+        private fun onLong() {
+            val s = pet.brain.state
+            if (s == PetState.STANDBY || s == PetState.HIDDEN || s == PetState.TYPING) return
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            pet.perform(GestureAction.of(cfg.longPress))
+        }
+
+        /** 需不需要等等看是不是雙擊 */
+        private fun waitForDouble(): Boolean = when (pet.brain.state) {
+            PetState.STANDBY -> cfg.wakeDouble
+            PetState.HIDDEN, PetState.TYPING -> false
+            else -> GestureAction.of(cfg.doubleTap) != GestureAction.NONE
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -495,29 +687,41 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY
                     offX = e.rawX - b.x; offY = e.rawY - b.y
-                    dragging = false
+                    dragging = false; longFired = false
                     tracker?.recycle(); tracker = VelocityTracker.obtain().also { it.addMovement(e) }
+                    if (GestureAction.of(cfg.longPress) != GestureAction.NONE) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     tracker?.addMovement(e)
-                    if (!dragging && b.state != PetState.TYPING && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) {
-                        dragging = true
-                        b.startDrag()
-                        onDragStart(pet)
+                    val movable = cfg.canDrag && b.state != PetState.TYPING && b.state != PetState.STANDBY && !longFired
+                    if (!dragging && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) {
+                        removeCallbacks(longPress)
+                        if (movable) {
+                            dragging = true
+                            removeCallbacks(pendingSingle); lastTapAt = 0L
+                            b.startDrag()
+                            onDragStart(pet)
+                        }
                     }
                     if (dragging) { b.dragTo(e.rawX - offX, e.rawY - offY); onDragMove(pet) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPress)
                     tracker?.addMovement(e)
+                    pet.touched()
                     if (dragging) {
                         if (!onDragEnd(pet)) {
                             tracker?.computeCurrentVelocity(1000)
                             b.release(tracker?.xVelocity ?: 0f, tracker?.yVelocity ?: 0f)
                         }
-                    } else if (e.actionMasked == MotionEvent.ACTION_UP && b.state != PetState.TYPING) {
-                        b.poke()
-                        PetData.poked(this@PetService)
-                        pet.say(pet.tapLine())
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP && !longFired &&
+                        abs(e.rawX - downX) <= slop && abs(e.rawY - downY) <= slop) {
+                        val now = System.currentTimeMillis()
+                        if (lastTapAt != 0L && now - lastTapAt < doubleWindow) {
+                            removeCallbacks(pendingSingle); lastTapAt = 0L; onDouble()
+                        } else if (waitForDouble()) {
+                            lastTapAt = now; postDelayed(pendingSingle, doubleWindow)
+                        } else onSingle()
                     }
                     tracker?.recycle(); tracker = null
                     dragging = false
@@ -537,12 +741,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val stop = PendingIntent.getService(
             this, 1, Intent(this, PetService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
+        val wake = PendingIntent.getService(
+            this, 2, Intent(this, PetService::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE,
+        )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_pet)
             .setContentTitle("${cfg.name} 正在桌面上散步")
-            .setContentText("點這裡調整設定；把牠拖到右側圓圈可以打開功能選單")
+            .setContentText("點這裡調整設定；拖到圓圈或雙擊打開功能輪盤")
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "叫醒", wake).build())
             .addAction(Notification.Action.Builder(null, "收起來", stop).build())
             .build()
     }

@@ -67,7 +67,13 @@ object Reminders {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         PetData.load(ctx)
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) { Reminders.rescheduleAll(ctx); return }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            Reminders.rescheduleAll(ctx)
+            // 開機自動放出寵物
+            val cfg = PetConfig.load(PetConfig.prefs(ctx))
+            if (cfg.bootStart && android.provider.Settings.canDrawOverlays(ctx)) runCatching { PetService.start(ctx) }
+            return
+        }
         val id = intent.getLongExtra("id", -1L)
         PetData.reminders.find { it.id == id }?.let { Reminders.fire(ctx, it) }
     }

@@ -8,18 +8,24 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, HIDDEN }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
     data class Params(
-        val speed: Float,        // 走路速度 px/s
-        val activity: Float,     // 活潑度 0..1
-        val gravity: Boolean,    // 放手後會掉到底部
-        val sleepy: Boolean,     // 閒太久會睡覺
-        val chatty: Boolean,     // 偶爾自言自語
-        val g: Float = 3000f,    // 重力加速度 px/s²
+        val speed: Float,           // 走路速度 px/s
+        val activity: Float,        // 活潑度 0..1
+        val gravity: Boolean,       // 放手後會掉到底部
+        val sleepy: Boolean,        // 閒太久會睡覺
+        val chatty: Boolean,        // 偶爾自言自語
+        val g: Float = 3000f,       // 重力加速度 px/s²
         val tired: Boolean = false, // 沒電了：走得慢、很快就睡
+        val sleepAfter: Float = 30f,
+        val sleepLen: Float = 30f,
+        val night: Boolean = false, // 晚上：很快就睡、睡很久
+        val chatRate: Float = 1f,   // 說話頻率倍數
+        val edgeHide: Boolean = false,
+        val edgeOut: Float = 0f,    // 躲幾秒後自己出來，0 = 不會
     )
 
     var x = 0f; var y = 0f
@@ -32,9 +38,12 @@ class PetBrain(private val rnd: Random = Random.Default) {
     var hop = 0f; private set
     /** 想說話了，由外面讀取後清掉 */
     var talkRequest = false
-
-    /** 打字動畫每格秒數，0 表示沒在打字（鉗子放著） */
+    /** 打字動畫每格秒數，0 表示沒在打字（在思考） */
     var typingInterval = 0f
+    /** 停下來思考了幾秒 */
+    var thinkTime = 0f; private set
+    /** 躲在哪一邊：-1 左、1 右 */
+    var hideSide = 1; private set
 
     private var stateLen = 1f
     private var idleTotal = 0f
@@ -64,15 +73,16 @@ class PetBrain(private val rnd: Random = Random.Default) {
         when (state) {
             PetState.IDLE -> {
                 idleTotal += dt
-                val sleepAfter = if (p.tired) 5f else 30f - 20f * p.activity
-                if ((p.sleepy || p.tired) && idleTotal > sleepAfter) {
-                    go(PetState.SLEEP, rand(15f, 40f))
+                val sleepAfter = when { p.tired || p.night -> 5f; else -> p.sleepAfter }
+                if ((p.sleepy || p.tired || p.night) && idleTotal > sleepAfter) {
+                    val len = if (p.night) rand(120f, 300f) else p.sleepLen * rand(0.6f, 1.4f)
+                    go(PetState.SLEEP, len)
                 } else if (stateTime > stateLen) {
-                    val walkChance = if (p.tired) 0.1f else 0.3f + 0.65f * p.activity
+                    val walkChance = if (p.tired || p.night) 0.1f else 0.3f + 0.65f * p.activity
                     if (rnd.nextFloat() < walkChance) startWalk(p)
                     else go(PetState.IDLE, idleLen(p))
                 }
-                if (p.chatty && rnd.nextFloat() < dt * 0.02f * (0.5f + p.activity)) talkRequest = true
+                if (p.chatty && rnd.nextFloat() < dt * 0.02f * (0.5f + p.activity) * p.chatRate) talkRequest = true
             }
             PetState.WALK -> {
                 idleTotal = 0f
@@ -87,12 +97,24 @@ class PetBrain(private val rnd: Random = Random.Default) {
                 hop = if (stateTime < 0.5f) (sin(PI * stateTime / 0.5f) * h * 0.35f).toFloat() else 0f
                 if (stateTime > 1.2f) go(PetState.IDLE, idleLen(p))
             }
-            PetState.DRAGGED, PetState.TYPING -> Unit
+            PetState.DRAGGED, PetState.STANDBY -> Unit
+            PetState.TYPING -> {
+                if (typingInterval > 0f) thinkTime = 0f else thinkTime += dt
+            }
+            PetState.HIDDEN -> {
+                x = if (hideSide < 0) -w * 0.5f else screenW - w * 0.5f
+                y = y.coerceIn(0f, maxY)
+                if (p.edgeOut > 0f && stateTime > p.edgeOut) comeOut(screenW)
+            }
             PetState.FALLING -> {
                 if (p.gravity) vy += p.g * dt
                 else { val k = exp(-4f * dt); vx *= k; vy *= k }
                 x += vx * dt
                 y += vy * dt
+                // 用力甩到牆上就躲起來
+                if (p.edgeHide && (x < 0f || x > maxX) && abs(vx) > 1500f) {
+                    hide(if (x < 0f) -1 else 1, screenW); return
+                }
                 if (x < 0f) { x = 0f; vx = -vx * 0.5f }
                 if (x > maxX) { x = maxX; vx = -vx * 0.5f }
                 if (y < 0f) { y = 0f; vy = -vy * 0.3f }
@@ -110,7 +132,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP) && y < maxY - 0.5f) {
             vx = 0f; vy = 0f; go(PetState.FALLING)
         }
-        if (state != PetState.DRAGGED && state != PetState.TYPING) {
+        if (state != PetState.DRAGGED && state != PetState.TYPING && state != PetState.HIDDEN) {
             x = x.coerceIn(0f, maxX)
             y = y.coerceIn(0f, maxY)
         }
@@ -123,32 +145,64 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (abs(vx) > 30f) facing = if (vx > 0) 1 else -1
         go(PetState.FALLING)
     }
-    /** 鍵盤出現：記住原本位置，跳到指定的角落打字 */
+
+    /** 鍵盤出現：記住原本位置，跳到指定的角落 */
     fun startTyping(tx: Float, ty: Float) {
-        if (state != PetState.TYPING) { homeX = x; homeY = y }
+        if (state != PetState.TYPING) { homeX = x; homeY = y; thinkTime = 0f }
         x = tx; y = ty; vx = 0f; vy = 0f
         go(PetState.TYPING)
     }
-    /** 鍵盤高度改變時跟著移動 */
     fun moveTypingSpot(tx: Float, ty: Float) { x = tx; y = ty }
-    /** 鍵盤收起：回到原本的位置 */
     fun stopTyping() {
         if (state != PetState.TYPING) return
         x = homeX; y = homeY; typingInterval = 0f
         go(PetState.FALLING)
     }
 
+    /** 待機：停在原地不動 */
+    fun standby() { vx = 0f; vy = 0f; hop = 0f; go(PetState.STANDBY) }
+    fun wake() { if (state == PetState.STANDBY) { idleTotal = 0f; go(PetState.HAPPY) } }
+
+    /** 躲到邊緣，只露出一半 */
+    fun hide(side: Int, screenW: Float) {
+        hideSide = side; facing = -side; vx = 0f; vy = 0f
+        x = if (side < 0) -w * 0.5f else screenW - w * 0.5f
+        go(PetState.HIDDEN)
+    }
+    fun comeOut(screenW: Float) {
+        if (state != PetState.HIDDEN) return
+        x = if (hideSide < 0) 0f else screenW - w
+        idleTotal = 0f
+        go(PetState.HAPPY)
+    }
+
+    /** 從螢幕邊緣外面走回來（全螢幕結束時） */
+    fun enterFrom(side: Int, screenW: Float, p: Params) {
+        x = if (side < 0) -w else screenW
+        vx = -side * p.speed; facing = -side
+        go(PetState.WALK, 2.5f)
+    }
+
     /** 被點一下：醒來、開心跳一下 */
-    fun poke() { if (state == PetState.TYPING) return; idleTotal = 0f; vx = 0f; go(PetState.HAPPY) }
+    fun poke() {
+        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.HIDDEN) return
+        idleTotal = 0f; vx = 0f; go(PetState.HAPPY)
+    }
+
+    /** 思考泡泡顯示幾顆（0–3，一顆一顆冒出來） */
+    fun thoughtDots(): Int = if (state == PetState.TYPING && typingInterval <= 0f) 1 + (thinkTime / 0.5f).toInt() % 3 else 0
 
     fun pose(): Pose = when (state) {
         PetState.IDLE -> if ((stateTime / 0.6f).toInt() % 2 == 0) Pose.IDLE_B else Pose.IDLE_A
         PetState.WALK -> if ((stateTime / 0.15f).toInt() % 2 == 0) Pose.WALK_A else Pose.WALK_B
-        PetState.SLEEP -> Pose.SLEEP
+        PetState.SLEEP, PetState.STANDBY -> Pose.SLEEP
         PetState.HAPPY -> Pose.HAPPY
         PetState.DRAGGED -> if ((stateTime / 0.12f).toInt() % 2 == 0) Pose.HAPPY else Pose.IDLE_A
         PetState.FALLING -> Pose.IDLE_A
-        PetState.TYPING ->
-            if (typingInterval > 0f && (stateTime / typingInterval).toInt() % 2 == 1) Pose.TYPE_B else Pose.TYPE_A
+        PetState.HIDDEN -> if (stateTime % 3f < 0.15f) Pose.IDLE_A else Pose.IDLE_B   // 偶爾眨眼
+        PetState.TYPING -> when {
+            typingInterval > 0f -> if ((stateTime / typingInterval).toInt() % 2 == 1) Pose.TYPE_B else Pose.TYPE_A
+            else -> Pose.THINK
+        }
     }
 }

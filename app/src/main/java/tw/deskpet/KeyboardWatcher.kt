@@ -18,6 +18,9 @@ class KeyboardWatcher : AccessibilityService() {
         /** 鍵盤頂端的 y 座標，-1 表示沒有鍵盤 */
         @Volatile var keyboardTop = -1
             private set
+        /** 前景 App 是否在全螢幕（看影片、玩遊戲）：狀態列不見了 */
+        @Volatile var fullscreen = false
+            private set
         private val typeTimes = ArrayDeque<Long>()
 
         /** 最近 1.5 秒每秒打幾下 */
@@ -49,13 +52,27 @@ class KeyboardWatcher : AccessibilityService() {
 
     private fun check() {
         var top = -1
+        var statusBar = false
+        var appWindow = false
         runCatching {
-            for (w in windows) if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+            val screenH = resources.displayMetrics.heightPixels
+            for (w in windows) {
                 val r = Rect(); w.getBoundsInScreen(r)
-                if (r.height() > 0) top = r.top
+                when (w.type) {
+                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> if (r.height() > 0) top = r.top
+                    AccessibilityWindowInfo.TYPE_APPLICATION -> if (r.height() > 0) appWindow = true
+                    AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                        // 狀態列：系統介面、貼在最上面、很矮
+                        if (r.top <= 0 && r.height() in 1 until screenH / 8) {
+                            val root = w.root
+                            if (root?.packageName == "com.android.systemui") statusBar = true
+                        }
+                    }
+                }
             }
         }
         keyboardTop = top
+        fullscreen = appWindow && !statusBar
     }
 
     override fun onInterrupt() = Unit
@@ -63,6 +80,7 @@ class KeyboardWatcher : AccessibilityService() {
     override fun onDestroy() {
         handler.removeCallbacks(poll)
         keyboardTop = -1
+        fullscreen = false
         super.onDestroy()
     }
 }

@@ -39,9 +39,9 @@ class OverlayOwner : SavedStateRegistryOwner {
     }
 }
 
-/** 拖曳時出現的選單區：圓心在 (r, r)，視窗寬 1.5r，所以右邊 ¼ 被切掉、露出 ¾ */
+/** 拖曳時出現的選單區：視窗寬 1.5r、高 2r，圓的外側 ¼ 被螢幕邊緣切掉、露出 ¾ */
 @SuppressLint("ViewConstructor")
-class ZoneView(ctx: Context, private val density: Float) : View(ctx) {
+class ZoneView(ctx: Context, private val density: Float, private val right: Boolean) : View(ctx) {
     var hot = false
         set(v) { if (field != v) { field = v; invalidate() } }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -55,11 +55,12 @@ class ZoneView(ctx: Context, private val density: Float) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val r = height / 2f
+        val ccx = if (right) r else width - r
         val rr = r * (if (hot) 1f else 0.9f) - ring.strokeWidth
         fill.color = if (hot) 0xC0D9622B.toInt() else 0x80D9622B.toInt()
-        c.drawCircle(r, r, rr, fill)
-        c.drawCircle(r, r, rr, ring)
-        val cx = r * 0.85f
+        c.drawCircle(ccx, r, rr, fill)
+        c.drawCircle(ccx, r, rr, ring)
+        val cx = if (right) r * 0.85f else width - r * 0.85f
         c.drawText("放進來", cx, r - 2 * density, text)
         c.drawText("開選單", cx, r + 13 * density, text)
     }
