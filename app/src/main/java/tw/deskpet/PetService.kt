@@ -252,6 +252,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             climb = cfg.climb && wheel == null,
             climbChance = listOf(0.2f, 0.45f, 0.8f)[cfg.climbFreq.coerceIn(0, 2)],
             struggle = cfg.struggle,
+            chute = cfg.chute,
             unit = density,
             topY = screenSize().second * 0.12f,
         )
@@ -455,11 +456,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                     rate > 0f || !cfg.thinkAnim -> 1e6f      // 不播動畫：停在打字姿勢
                     else -> 0f                               // 沒在打字：思考
                 }
-            } else if (brain.state == PetState.TYPING) brain.stopTyping()
+            } else if (brain.state == PetState.TYPING) brain.stopTyping(cfg.gravity, cfg.chute)
 
             brain.tick(dt, sw, floor, p)
             updatePass()
             deco = d.copy(thought = brain.thoughtDots(), tilt = brain.tilt, torch = index == 0 && Torch.on.value)
+            when (brain.chuteSay) {
+                1 -> say("噗！開傘～", 1.5f)
+                2 -> say("安全降落！", 1.5f)
+            }
+            brain.chuteSay = 0
             if (brain.talkRequest) {
                 brain.talkRequest = false
                 if (brain.state != PetState.STANDBY) chatter()?.let { say(it) }
@@ -566,7 +572,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     /** 手指移到 (rawX, rawY)：更新指到的那顆，回傳是否換了一顆 */
     private fun wheelHoverAt(rawX: Float, rawY: Float): Boolean {
-        val i = wheelHit((rawX - wheelCx) / density, (rawY - wheelCy) / density, wheelItems.size, wheelFanLeft)
+        val i = wheelHit((rawX - wheelCx) / density, (rawY - wheelCy) / density, wheelItems.size, wheelFanLeft, cfg.wheelHit)
         if (i == wheelHover.value) return false
         wheelHover.value = i
         return i >= 0

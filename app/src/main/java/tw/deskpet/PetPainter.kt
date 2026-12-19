@@ -69,6 +69,22 @@ object PetPainter {
     private val SCARF = listOf("UUUUUUUUUU", "........UU", ".........U")
     private val UMBRELLA = listOf("...VVV...", ".VVVVVVV.", "VVVVVVVVV", "....H....")
     private val FAN = listOf(".FFF.", "FFFFF", "..H..")
+    /** 降落傘：扁扁的傘面＋兩條傘繩接到舉高的鉗子 */
+    private val CHUTE = listOf(
+        "...OORRWWRROO...",
+        ".ORRRRWWWWRRRRO.",
+        ".OOOOOOOOOOOOOO.",
+        ".N............N.",
+    )
+    /** 落地：傘塌下來蓋在身後 */
+    private val CHUTE_FOLD = listOf(
+        "..OORR",
+        "ORRWWRO",
+        "..ORWWRO",
+        "..ORRRRO",
+        "...OOOO.",
+    )
+    private val CHUTE_PAL = mapOf('O' to 0xFF8E1B1B.toInt(), 'R' to 0xFFE53935.toInt(), 'W' to 0xFFFFFFFF.toInt(), 'N' to 0xFF6D6D6D.toInt())
 
     /** 口渴時把顏色往灰色拉 */
     fun thirstyColor(c: Int): Int {
@@ -97,7 +113,12 @@ object PetPainter {
             canvas.translate(left, top + HEADROOM * px)
             drawCustom(canvas, custom, pose, CW * px, (CH - HEADROOM) * px, facing, t)
             canvas.restore()
-            deco.board?.let { drawBoard(canvas, it, deco.boardColor, left + px, top, 14 * px, 3.4f * px) }
+            if (pose == Pose.PARA) {
+                canvas.save(); if (deco.tilt != 0f) canvas.rotate(deco.tilt, w / 2, top + px)
+                CrabSprite.drawPixels(canvas, CHUTE, 0, 0, left, top, px, CHUTE_PAL, 1, CW)
+                canvas.restore()
+            }
+            if (pose != Pose.PARA) deco.board?.let { drawBoard(canvas, it, deco.boardColor, left + px, top, 14 * px, 3.4f * px) }
         } else {
             val px = min(w / GW, h / GH)
             val left = (w - px * GW) / 2
@@ -111,7 +132,9 @@ object PetPainter {
             // 拎著時以頭頂為支點擺盪；甩出去時繞身體中心轉
             if (deco.tilt != 0f) {
                 // 轉的時候稍微縮小，不要被視窗邊緣切掉
-                val pvx = left + 10 * px; val pvy = top + (if (abs(deco.tilt) > 40f) 9.5f else 5f) * px
+                // 撐傘時以傘面為支點，整隻吊在傘下擺
+                val pvy0 = when { pose == Pose.PARA -> 1f; abs(deco.tilt) > 40f -> 9.5f; else -> 5f }
+                val pvx = left + 10 * px; val pvy = top + pvy0 * px
                 val a = Math.toRadians(deco.tilt.toDouble())
                 val sc = 1f / (abs(kotlin.math.cos(a)) + abs(sin(a)) * 0.75).toFloat().coerceAtLeast(1f)
                 canvas.rotate(deco.tilt, pvx, pvy)
@@ -184,7 +207,8 @@ object PetPainter {
         val typing = pose == Pose.TYPE_A || pose == Pose.TYPE_B || pose == Pose.THINK
         if (d.scarf && !typing) put(SCARF, 8 + dy, 5)
         if (d.glasses && !sleep) put(GLASSES, 5, 7)
-        if (d.board != null) {
+        if (pose == Pose.PARA) Unit   // 頭頂被降落傘佔走了
+        else if (d.board != null) {
             drawBoard(canvas, d.board, d.boardColor, left + 3 * px, top + 0.2f * px, 14 * px, 3.4f * px)
         } else {
             when (d.hat) {
@@ -194,6 +218,8 @@ object PetPainter {
             if (d.umbrella && !typing) put(UMBRELLA, 1, 11)
         }
         if (d.fan && !typing) put(FAN, 2, 1)
+        if (pose == Pose.PARA) CrabSprite.drawPixels(canvas, CHUTE, 0, 2, left, top, px, CHUTE_PAL, facing, GW)
+        if (pose == Pose.PARA_LAND) CrabSprite.drawPixels(canvas, CHUTE_FOLD, 3, 10, left, top, px, CHUTE_PAL, facing, GW)
         if (d.thought > 0) drawThought(canvas, d.thought, left, top, px, facing)
         if (d.torch && !sleep) drawTorch(canvas, left, top, px, facing)
     }
@@ -250,6 +276,8 @@ object PetPainter {
             Pose.CLIMB_A, Pose.CLIMB_B -> { dy = -abs(sin(t * 2 * PI * 3).toFloat()) * h * 0.04f }
             Pose.CLIMB_LOOK, Pose.CLIMB_WAVE -> { rot = sin(t * 2 * PI * 0.6).toFloat() * 4f }
             Pose.CLIMB_SLEEP -> { sy = 0.92f }
+            Pose.PARA -> { sy = 1.04f; sx = 0.97f }
+            Pose.PARA_LAND -> { sy = 0.9f + 0.1f * abs(sin(t * 2 * PI * 1.2).toFloat()); sx = 1.05f }
         }
         canvas.save()
         canvas.translate(w / 2, h + dy)

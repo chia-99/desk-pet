@@ -9,7 +9,9 @@ enum class Pose {
     IDLE_A, IDLE_B, WALK_A, WALK_B, SLEEP, HAPPY, TYPE_A, TYPE_B, THINK,
     DANGLE_A, DANGLE_B, DIZZY,
     /** 爬牆系列：畫的時候整隻轉 90°，腳貼著牆 */
-    CLIMB_A, CLIMB_B, CLIMB_LOOK, CLIMB_WAVE, CLIMB_SLEEP;
+    CLIMB_A, CLIMB_B, CLIMB_LOOK, CLIMB_WAVE, CLIMB_SLEEP,
+    /** 降落傘：撐著傘往下飄、落地收傘（傘由 PetPainter 畫在頭頂） */
+    PARA, PARA_LAND;
 
     val onWall get() = this == CLIMB_A || this == CLIMB_B || this == CLIMB_LOOK || this == CLIMB_WAVE || this == CLIMB_SLEEP
 }
@@ -156,6 +158,8 @@ object CrabSprite {
         Pose.CLIMB_LOOK to TOP_OPEN + BODY + LEGS_A,
         Pose.CLIMB_WAVE to TOP_WAVE + BODY_HAPPY + LEGS_A,
         Pose.CLIMB_SLEEP to SLEEP,
+        Pose.PARA to TOP_OPEN + BODY_HAPPY + LEGS_B,
+        Pose.PARA_LAND to TOP_CLOSED + BODY_HAPPY + LEGS_A,
     )
 
     fun shade(color: Int, f: Float): Int = Color.argb(

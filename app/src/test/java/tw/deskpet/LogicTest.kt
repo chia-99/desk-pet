@@ -170,6 +170,87 @@ class LogicTest {
         assertEquals(-1, wheelHit(0f, 0f, 9, true))     // 寵物本身（中間）不是按鈕
     }
 
+    @Test fun wheelHitModes() {
+        val n = 9
+        val R = wheelRadius(n).value
+        for (left in listOf(true, false)) for (i in 0 until n) {
+            val (x, y) = wheelSlot(i, n, left)
+            val k1 = (R + 47f) / R; val k2 = (R + 120f) / R
+            assertEquals(-1, wheelHit(x * k1, y * k1, n, left, 0))        // 小：按鈕外面不算
+            assertEquals(i, wheelHit(x * k1, y * k1, n, left, 1))         // 中：按鈕那一圈都算
+            assertEquals(-1, wheelHit(x * k2, y * k2, n, left, 1))        // 中：滑過頭取消
+            assertEquals(i, wheelHit(x * k2, y * k2, n, left, 2))         // 大：再遠都算
+            assertEquals(-1, wheelHit(x * 0.3f, y * 0.3f, n, left, 2))    // 寵物旁邊放開：取消
+        }
+        // 兩顆中間偏左一點：算給比較近的那顆
+        val (ax, ay) = wheelSlot(3, n, true); val (bx, by) = wheelSlot(4, n, true)
+        assertEquals(3, wheelHit(ax * 0.55f + bx * 0.45f, ay * 0.55f + by * 0.45f, n, true, 1))
+        // 扇形外面（寵物背後）不算
+        assertEquals(-1, wheelHit(R, 0f, n, true, 2))
+    }
+
+    private val chuteP = PetBrain.Params(200f, 0.5f, gravity = true, sleepy = false, chatty = false, chute = true, g = 3000f)
+
+    @Test fun chuteOnPlainDrop() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 400f }
+        b.startDrag(); b.release(0f, 0f)
+        var opened = false; var maxVy = 0f; var t = 0f
+        while (b.state == PetState.FALLING && t < 20f) {
+            b.tick(1 / 60f, 1080f, 2000f, chuteP); t += 1 / 60f
+            if (b.chute) { opened = true; assertEquals(Pose.PARA, b.pose()) }
+            if (t > 1f) maxVy = maxOf(maxVy, b.vy)
+        }
+        assertTrue(opened)
+        assertTrue(maxVy < 300f)                  // 撐著傘慢慢掉
+        assertTrue(t > 4f)
+        assertEquals(PetState.LAND, b.state); assertEquals(Pose.PARA_LAND, b.pose())
+        repeat(60) { b.tick(1 / 60f, 1080f, 2000f, chuteP) }
+        assertEquals(PetState.IDLE, b.state)
+        assertEquals(0, b.chuteSay)               // 一般的掉落不說話
+    }
+
+    @Test fun noChuteWhenSpinningOrLow() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 400f }
+        b.startDrag(); b.release(2500f, 0f)       // 用力甩：轉圈，不開傘
+        repeat(60 * 4) { b.tick(1 / 60f, 1080f, 2000f, chuteP); assertTrue(!b.chute) }
+        val b2 = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 1920f }
+        b2.startDrag(); b2.release(0f, 0f)        // 離地面太近：直接掉
+        repeat(60) { b2.tick(1 / 60f, 1080f, 2000f, chuteP); assertTrue(!b2.chute) }
+        val b3 = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 400f }
+        b3.startDrag(); b3.release(0f, 0f)        // 關掉降落傘
+        repeat(60 * 2) { b3.tick(1 / 60f, 1080f, 2000f, chuteP.copy(chute = false)); assertTrue(!b3.chute) }
+    }
+
+    @Test fun keyboardChute() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 300f; y = 1945f }
+        b.startTyping(990f, 1200f)
+        repeat(10) { b.tick(1 / 60f, 1080f, 2000f, chuteP) }
+        b.stopTyping(gravity = true, withChute = true)
+        assertEquals(1, b.chuteSay); b.chuteSay = 0
+        assertTrue(b.chute)
+        b.tick(1 / 60f, 1080f, 2000f, chuteP)
+        assertEquals(1200f, b.y, 10f)             // 從打字的位置開傘，不瞬移
+        var t = 0f
+        while (b.state == PetState.FALLING && t < 10f) { b.tick(1 / 60f, 1080f, 2000f, chuteP); t += 1 / 60f }
+        assertTrue(t in 1.5f..5f)
+        assertEquals(PetState.LAND, b.state)
+        assertEquals(2, b.chuteSay)
+        // 中途抓住：傘收起來
+        b.startTyping(990f, 1200f); b.stopTyping(true, true)
+        b.startDrag(); assertTrue(!b.chute)
+    }
+
+    @Test fun keyboardChuteGlidesHomeWithoutGravity() {
+        val p = chuteP.copy(gravity = false)
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 300f; y = 900f }
+        b.startTyping(990f, 1200f)
+        b.stopTyping(gravity = false, withChute = true)
+        var t = 0f
+        while (b.state == PetState.FALLING && t < 10f) { b.tick(1 / 60f, 1080f, 2000f, p); t += 1 / 60f; if (b.state == PetState.FALLING) assertEquals(Pose.PARA, b.pose()) }
+        assertEquals(PetState.LAND, b.state)
+        assertEquals(300f, b.x, 1f); assertEquals(900f, b.y, 1f)
+    }
+
     @Test fun newMenuItemsAppearForOldUsers() {
         val old = PetConfig(menu = "calc,water", menuKnown = PetConfig.LEGACY_MENU)
         assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE), old.menuItems())
