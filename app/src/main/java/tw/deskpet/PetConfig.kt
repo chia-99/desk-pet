@@ -24,6 +24,8 @@ enum class GestureAction(val id: String, val label: String) {
 data class PetConfig(
     // 外觀
     val useCustomImage: Boolean = false,
+    val species: String = "crab",     // 內建角色："crab" 螃蟹、"penguin" 企鵝
+    val scarfOn: Boolean = true,      // 企鵝戴圍巾（顏色用 color）
     val customStamp: Long = 0L,
     val color: Int = 0xFFE8743B.toInt(),
     val size: Int = 5,
@@ -41,6 +43,7 @@ data class PetConfig(
     val climb: Boolean = true,        // 走到牆邊有機會爬上去
     val climbFreq: Int = 1,           // 0 少、1 中、2 多
     val struggle: Boolean = true,     // 抓起來會掙扎、甩出去會頭暈
+    val swing: Boolean = true,        // 拖曳時右上角出現鞦韆，放上去就休息
     val chute: Boolean = true,        // 往下掉時打開降落傘（甩到轉圈時不開）
     // 互動與手勢
     val tap: String = GestureAction.TALK.id,
@@ -123,7 +126,7 @@ data class PetConfig(
     }
 
     fun toMap(): Map<String, Any> = mapOf(
-        "useCustomImage" to useCustomImage, "customStamp" to customStamp, "color" to color, "size" to size,
+        "useCustomImage" to useCustomImage, "species" to species, "scarfOn" to scarfOn, "swing" to swing, "customStamp" to customStamp, "color" to color, "size" to size,
         "alpha" to alpha, "count" to count, "bubbleSize" to bubbleSize, "bubbleSec" to bubbleSec,
         "speed" to speed, "activity" to activity, "gravity" to gravity, "sleepy" to sleepy,
         "sleepAfter" to sleepAfter, "sleepLen" to sleepLen,
@@ -168,7 +171,7 @@ data class PetConfig(
                 return (if (v != null && v::class == d.getValue(k)::class) v else d.getValue(k)) as T
             }
             return PetConfig(
-                useCustomImage = get("useCustomImage"), customStamp = get("customStamp"), color = get("color"), size = get("size"),
+                useCustomImage = get("useCustomImage"), species = get("species"), scarfOn = get("scarfOn"), swing = get("swing"), customStamp = get("customStamp"), color = get("color"), size = get("size"),
                 alpha = get("alpha"), count = get("count"), bubbleSize = get("bubbleSize"), bubbleSec = get("bubbleSec"),
                 speed = get("speed"), activity = get("activity"), gravity = get("gravity"), sleepy = get("sleepy"),
                 sleepAfter = get("sleepAfter"), sleepLen = get("sleepLen"),

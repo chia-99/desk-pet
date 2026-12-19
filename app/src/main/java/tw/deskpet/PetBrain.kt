@@ -68,6 +68,20 @@ class PetBrain(private val rnd: Random = Random.Default) {
     private var chuteTalk = false     // 這次降落是鍵盤收起來的（會說話）
     private var glide = false         // 沒有重力：撐著傘飄回原位
 
+    /** 被抓著用力左右甩 */
+    var shaking = false; private set
+    /** 被抓著繞圈：軌跡的方向（度），沒在繞圈是 NaN */
+    var swirl = Float.NaN; private set
+    /** 坐在鞦韆上休息 */
+    var onSwing = false; private set
+    private var lastDragY = Float.NaN
+    private var lastSignX = 0
+    private var reversals = FloatArray(4) { -9f }
+    private var spinAcc = 0f
+    private var lastAngle = Float.NaN
+    private var slowTime = 0f
+    private var dizzyAfter = false
+
     /** 舉著手電筒：停在原地照著，不走也不掉 */
     var torchHold = false; private set
 
@@ -87,7 +101,12 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (s != PetState.HAPPY) hop = 0f
         if (s != PetState.DRAGGED && s != PetState.FALLING) { tilt = 0f; spinning = false }
         if (s != PetState.FALLING) { chute = false; glide = false }
-        if (s == PetState.DRAGGED) { lastDragX = Float.NaN; tilt = 0f }
+        if (s != PetState.DRAGGED) { shaking = false; swirl = Float.NaN }
+        if (s != PetState.STANDBY) onSwing = false
+        if (s == PetState.DRAGGED) {
+            lastDragX = Float.NaN; lastDragY = Float.NaN; tilt = 0f
+            lastSignX = 0; reversals.fill(-9f); spinAcc = 0f; lastAngle = Float.NaN; slowTime = 0f; dizzyAfter = false
+        }
     }
 
     private fun onWall() = state == PetState.CLIMB || state == PetState.HANG
@@ -158,14 +177,21 @@ class PetBrain(private val rnd: Random = Random.Default) {
                 if (stateTime > 1.2f) go(PetState.IDLE, idleLen(p))
             }
             PetState.STANDBY -> Unit
-            PetState.DRAGGED -> {
-                // 拖著跑時身體跟著慣性往反方向擺
-                if (p.struggle && dt > 0f) {
-                    val v = if (lastDragX.isNaN()) 0f else (x - lastDragX) / dt
-                    lastDragX = x
-                    val target = (v / p.unit * 0.03f).coerceIn(-28f, 28f) + sin(stateTime * 5f) * 4f
-                    tilt += (target - tilt) * (dt * 8f).coerceAtMost(1f)
+            PetState.DRAGGED -> if (dt > 0f) {
+                val v = if (lastDragX.isNaN()) 0f else (x - lastDragX) / dt
+                val vy2 = if (lastDragY.isNaN()) 0f else (y - lastDragY) / dt
+                lastDragX = x; lastDragY = y
+                trackShake(v, p)
+                trackCircle(v, vy2, dt, p)
+                if (!swirl.isNaN()) {
+                    // 繞圈：身體跟著手指轉
+                } else if (p.struggle) {
+                    // 拖著跑時身體跟著慣性往反方向擺；用力甩時擺得更大
+                    val lim = if (shaking) 40f else 28f
+                    val target = (v / p.unit * 0.03f).coerceIn(-lim, lim) + sin(stateTime * 5f) * 4f
+                    tilt += (target - tilt) * (dt * (if (shaking) 14f else 8f)).coerceAtMost(1f)
                 } else tilt = 0f
+                if (shaking || !swirl.isNaN()) dizzyAfter = true
             }
             PetState.CLIMB -> {
                 x = if (wallSide < 0) 0f else maxX
@@ -185,7 +211,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
             }
             PetState.FALLING -> if (glide) glideHome(dt, p) else {
                 // 沒有在轉圈、離地面還有一段距離，開始往下掉就開傘
-                if (p.gravity && p.chute && !chute && !spinning && vy > 0f && stateTime > 0.15f && maxY - y > h * 0.8f) openChute()
+                if (p.gravity && p.chute && !chute && !spinning && !dizzyAfter && vy > 0f && stateTime > 0.15f && maxY - y > h * 0.8f) openChute()
                 if (chute) {
                     chuteTime += dt
                     vy += (CHUTE_VY * p.unit - vy) * (dt * 5f).coerceAtMost(1f)
@@ -236,9 +262,47 @@ class PetBrain(private val rnd: Random = Random.Default) {
             go(PetState.LAND, 0.8f)
             return
         }
-        val dizzy = hardHit && p.struggle
-        hardHit = false
+        val dizzy = (hardHit || dizzyAfter) && p.struggle
+        hardHit = false; dizzyAfter = false
         go(if (dizzy) PetState.DIZZY else PetState.IDLE, idleLen(p))
+    }
+
+    /** 用力左右甩：0.8 秒內換方向兩次以上 */
+    private fun trackShake(v: Float, p: Params) {
+        if (abs(v) > 700f * p.unit) {
+            val sgn = if (v > 0) 1 else -1
+            if (lastSignX != 0 && sgn != lastSignX) {
+                for (i in reversals.size - 1 downTo 1) reversals[i] = reversals[i - 1]
+                reversals[0] = stateTime
+            }
+            lastSignX = sgn
+        }
+        shaking = reversals[1] > stateTime - 0.8f
+    }
+
+    /** 抓著繞圈：移動方向累積轉了 3/4 圈以上就算 */
+    private fun trackCircle(vx2: Float, vy2: Float, dt: Float, p: Params) {
+        val speed = hypot(vx2, vy2)
+        if (speed > 250f * p.unit) {
+            slowTime = 0f
+            val a = Math.toDegrees(kotlin.math.atan2(vy2.toDouble(), vx2.toDouble())).toFloat()
+            if (!lastAngle.isNaN()) {
+                var d = a - lastAngle
+                while (d > 180f) d -= 360f
+                while (d < -180f) d += 360f
+                if (abs(d) < 60f) {
+                    // 轉向反了就重新算
+                    if (spinAcc != 0f && kotlin.math.sign(d) != kotlin.math.sign(spinAcc) && abs(d) > 2f) spinAcc = 0f
+                    spinAcc += d
+                    if (!swirl.isNaN()) tilt += d
+                }
+            }
+            lastAngle = a
+            if (abs(spinAcc) > 270f) swirl = a
+        } else {
+            slowTime += dt
+            if (slowTime > 0.3f) { spinAcc = 0f; lastAngle = Float.NaN; if (!swirl.isNaN()) { swirl = Float.NaN; tilt %= 360f } }
+        }
     }
 
     private fun openChute() { chute = true; chuteTime = 0f; hardHit = false; vy = vy.coerceAtMost(300f) }
@@ -261,14 +325,14 @@ class PetBrain(private val rnd: Random = Random.Default) {
     fun startDrag() { idleTotal = 0f; vx = 0f; vy = 0f; hardHit = false; go(PetState.DRAGGED) }
     fun dragTo(nx: Float, ny: Float) { x = nx; y = ny }
     fun release(fvx: Float, fvy: Float, unit: Float = 1f) {
-        val keep = tilt
+        val keep = tilt % 360f
         vx = fvx.coerceIn(-4000f, 4000f); vy = fvy.coerceIn(-4000f, 4000f)
         if (abs(vx) > 30f) facing = if (vx > 0) 1 else -1
         go(PetState.FALLING)
         tilt = keep
         spinning = hypot(vx, vy) > 1600f * unit     // 用力甩：邊飛邊轉圈
         // 拿著手電筒時拖到哪就停在哪照（甩出去的話落地後再站好）
-        if (torchHold && !spinning) { vx = 0f; vy = 0f; go(PetState.HOLD) }
+        if (torchHold && !spinning) { vx = 0f; vy = 0f; dizzyAfter = false; go(PetState.HOLD) }
     }
 
     /** 打開手電筒：停在現在的位置舉著 */
@@ -318,6 +382,15 @@ class PetBrain(private val rnd: Random = Random.Default) {
     }
     fun wake() { if (state == PetState.STANDBY) { idleTotal = 0f; go(PetState.HAPPY) } }
 
+    /** 放到鞦韆上：坐著休息（待機），由外面帶著它擺 */
+    fun perch(px: Float, py: Float) {
+        x = px; y = py; vx = 0f; vy = 0f; hop = 0f
+        go(PetState.STANDBY)
+        onSwing = true
+    }
+    /** 鞦韆擺動時更新位置 */
+    fun swingTo(px: Float, py: Float) { if (onSwing) { x = px; y = py } }
+
     /** 從螢幕邊緣外面走回來（全螢幕結束時） */
     fun enterFrom(side: Int, screenW: Float, p: Params) {
         x = if (side < 0) -w else screenW
@@ -344,7 +417,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         PetState.SLEEP, PetState.STANDBY -> Pose.SLEEP
         PetState.HAPPY -> Pose.HAPPY
         PetState.DRAGGED -> when {
-            struggling -> if ((stateTime / 0.12f).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B
+            struggling -> if ((stateTime / (if (shaking) 0.06f else 0.12f)).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B
             (stateTime / 0.12f).toInt() % 2 == 0 -> Pose.HAPPY
             else -> Pose.IDLE_A
         }

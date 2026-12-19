@@ -59,3 +59,40 @@ class ZoneView(ctx: Context, private val density: Float, private val right: Bool
         c.drawCircle(ccx, r, rr, ring)
     }
 }
+
+/**
+ * 掛在螢幕上緣的鞦韆：兩條繩子從頂端垂下來接一塊木板。
+ * 視窗寬度留了擺動的空間；ropeLen 是頂端到木板的長度，seatW 是木板寬（剛好放得下角色）
+ */
+@SuppressLint("ViewConstructor")
+class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, var seatW: Float) : View(ctx) {
+    var hot = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** 擺動角度（度） */
+    var angle = 0f
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val rope = Paint().apply { color = 0xFF8D6E63.toInt() }
+    private val seat = Paint().apply { color = 0xFFA1887F.toInt() }
+    private val seatDark = Paint().apply { color = 0xFF6D4C41.toInt() }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hook = Paint().apply { color = 0xFF5D4037.toInt() }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val rw = 2.2f * density
+        c.drawRect(cx - seatW / 2 - rw * 1.5f, 0f, cx + seatW / 2 + rw * 1.5f, 3 * density, hook)
+        c.save()
+        c.rotate(angle, cx, 0f)
+        val sh = 6 * density
+        if (hot) {
+            glow.color = 0x66D9622B
+            c.drawRoundRect(cx - seatW / 2 - 8 * density, ropeLen - seatW * 0.75f, cx + seatW / 2 + 8 * density, ropeLen + sh + 8 * density, 12 * density, 12 * density, glow)
+        }
+        val l = cx - seatW / 2 + rw; val r = cx + seatW / 2 - rw
+        c.drawRect(l - rw / 2, 0f, l + rw / 2, ropeLen, rope)
+        c.drawRect(r - rw / 2, 0f, r + rw / 2, ropeLen, rope)
+        c.drawRect(cx - seatW / 2, ropeLen, cx + seatW / 2, ropeLen + sh * 0.65f, seat)
+        c.drawRect(cx - seatW / 2, ropeLen + sh * 0.65f, cx + seatW / 2, ropeLen + sh, seatDark)
+        c.restore()
+    }
+}
