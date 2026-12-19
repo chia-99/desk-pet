@@ -41,14 +41,18 @@ import kotlin.math.max
 
 class MainActivity : ComponentActivity() {
     private val canDraw = mutableStateOf(false)
+    private val a11yOn = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        PetData.load(this)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFFD9622B), secondary = Color(0xFF2E7D6B))) {
                 SettingsScreen(
                     canDraw = canDraw.value,
+                    a11yOn = a11yOn.value,
+                    openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     askOverlay = {
                         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     },
@@ -61,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         canDraw.value = Settings.canDrawOverlays(this)
+        a11yOn.value = KeyboardWatcher.isEnabled(this)
     }
 }
 
@@ -73,9 +78,9 @@ private fun importImage(ctx: android.content.Context, uri: Uri): Boolean = runCa
     true
 }.getOrDefault(false)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit) {
+fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit, a11yOn: Boolean = false, openA11y: () -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { PetConfig.prefs(ctx) }
     var cfg by remember { mutableStateOf(PetConfig.load(prefs)) }
@@ -83,6 +88,10 @@ fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit) {
     var custom by remember { mutableStateOf(PetPainter.loadCustom(ctx)) }
     val running by PetService.running
 
+    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        update(cfg.copy(weather = ok))
+        if (ok) Weather.refresh(ctx, force = true)
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && importImage(ctx, uri)) {
             custom = PetPainter.loadCustom(ctx)
@@ -152,6 +161,34 @@ fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit) {
                 SwitchRow("偶爾自言自語", cfg.chatty) { update(cfg.copy(chatty = it)) }
             }
 
+            Section("功能輪盤") {
+                Hint("把寵物拖到螢幕右側中間的圓圈裡放開，就會打開輪盤。勾選要放進去的功能：")
+                val chosen = cfg.menuItems()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MenuItem.entries.forEach { m ->
+                        FilterChip(m in chosen, {
+                            val list = if (m in chosen) chosen - m else MenuItem.entries.filter { it in chosen || it == m }
+                            update(cfg.copy(menu = list.joinToString(",") { it.id }))
+                        }, label = { Text("${m.icon} ${m.label}") })
+                    }
+                }
+                IntSlider("每日喝水目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) }
+            }
+
+            Section("自動反應") {
+                SwitchRow("打字時避開鍵盤＋打字動畫", cfg.typingDodge) { update(cfg.copy(typingDodge = it)) }
+                if (cfg.typingDodge && !a11yOn) {
+                    Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤的位置，不會讀取你打的字。")
+                    OutlinedButton(onClick = openA11y) { Text("前往無障礙設定") }
+                } else if (cfg.typingDodge) Hint("✅ 已開啟")
+                SwitchRow("電量反應（沒電會累、充電會開心）", cfg.battery) { update(cfg.copy(battery = it)) }
+                SwitchRow("天氣反應（下雨撐傘、很熱拿扇子）", cfg.weather) {
+                    if (it && !Weather.hasPermission(ctx)) locPerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    else { update(cfg.copy(weather = it)); if (it) Weather.refresh(ctx, force = true) }
+                }
+                if (cfg.weather) Hint("用大概位置查天氣（Open-Meteo），每 30 分鐘更新一次。")
+            }
+
             Section("對話") {
                 OutlinedTextField(cfg.name, { update(cfg.copy(name = it)) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
@@ -162,7 +199,7 @@ fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit) {
                 TextButton(onClick = { update(cfg.copy(phrases = PetConfig.DEFAULT_PHRASES)) }) { Text("恢復預設台詞") }
             }
 
-            Hint("玩法：點一下牠會跳起來說話；按住可以拖著走，甩出去會飛；放著不管會睡著。")
+            Hint("玩法：點一下牠會跳起來說話；按住可以拖著走，甩出去會飛；拖到右側圓圈打開功能輪盤；放著不管會睡著。")
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -173,17 +210,18 @@ fun SettingsScreen(canDraw: Boolean, askOverlay: () -> Unit) {
 private fun Preview(cfg: PetConfig, custom: Bitmap?) {
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { while (true) { delay(33); t += 0.033f } }
-    val cycle = t % 8f
+    val cycle = t % 8.5f
     val pose = when {
         cycle < 2.5f -> if ((t / 0.6f).toInt() % 2 == 0) Pose.IDLE_B else Pose.IDLE_A
         cycle < 5f -> if ((t / 0.15f).toInt() % 2 == 0) Pose.WALK_A else Pose.WALK_B
         cycle < 6f -> Pose.HAPPY
+        cycle < 7f -> if ((t / 0.12f).toInt() % 2 == 0) Pose.TYPE_A else Pose.TYPE_B
         else -> Pose.SLEEP
     }
     val density = LocalDensity.current.density
     val (w, h) = PetPainter.boxSize(cfg, density)
     Box(
-        Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF1ECE4)),
+        Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF1ECE4)),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Text(cfg.name + if (pose == Pose.SLEEP) "  Zzz…" else "", Modifier.align(Alignment.TopStart).padding(12.dp), fontWeight = FontWeight.Bold)
@@ -191,7 +229,8 @@ private fun Preview(cfg: PetConfig, custom: Bitmap?) {
             drawIntoCanvas { c ->
                 c.nativeCanvas.save()
                 c.nativeCanvas.saveLayerAlpha(0f, 0f, size.width, size.height, (cfg.alpha * 255 / 100))
-                PetPainter.draw(c.nativeCanvas, cfg, custom, pose, size.width, size.height, if (cycle in 3.75f..5f) 1 else -1, t)
+                val deco = Deco(hat = PetData.hat, glasses = PetData.glasses, scarf = PetData.scarf)
+                PetPainter.draw(c.nativeCanvas, cfg, custom, pose, size.width, size.height, if (cycle in 3.75f..5f) 1 else -1, t, deco)
                 c.nativeCanvas.restore()
                 c.nativeCanvas.restore()
             }

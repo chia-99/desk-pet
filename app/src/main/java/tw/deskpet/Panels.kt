@@ -1,0 +1,401 @@
+package tw.deskpet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** 面板要叫寵物做的事 */
+interface PanelHost {
+    fun say(text: String)
+    fun cheer()
+    fun close()
+    fun dragBy(dx: Float, dy: Float)
+}
+
+val Orange = Color(0xFFD9622B)
+private val Cream = Color(0xFFF1ECE4)
+
+@Composable
+fun PetTheme(content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = lightColorScheme(primary = Orange, secondary = Color(0xFF2E7D6B)), content = content)
+
+// ================= 功能輪盤 =================
+
+/**
+ * 全螢幕半透明背景，按鈕以扇形排在寵物左側。
+ * @param cx, cy 寵物中心（dp）
+ */
+@Composable
+fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val grow by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, label = "grow")
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * grow)).clickable(onClick = onClose)) {
+        val n = items.size
+        val radius = maxOf(110, 25 * (n - 1)).dp   // 項目多就把圈拉大，避免擠在一起
+        val size = 58.dp
+        items.forEachIndexed { i, item ->
+            // 從上方 (100°) 到下方 (260°) 平均分布，0° 是右邊
+            val deg = if (n == 1) 180.0 else 100.0 + 160.0 * i / (n - 1)
+            val rad = Math.toRadians(deg)
+            val x = cx + radius * grow * cos(rad).toFloat() - size / 2
+            val y = cy - radius * grow * sin(rad).toFloat() - size / 2
+            Column(
+                Modifier.offset(x, y).size(size).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White)
+                    .clickable { onPick(item) },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                Text(item.icon, fontSize = 20.sp)
+                Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        Box(
+            Modifier.offset(cx - 19.dp - radius * grow * 0.45f, cy - 19.dp).size(38.dp).shadow(4.dp, CircleShape).clip(CircleShape)
+                .background(Color.White).clickable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) { Text("✕", fontSize = 15.sp) }
+    }
+}
+
+// ================= 面板外框 =================
+
+@Composable
+fun PanelFrame(item: MenuItem, host: PanelHost, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        Modifier.width(296.dp).padding(6.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(8.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().pointerInput(Unit) {
+                    detectDragGestures { change, d -> change.consume(); host.dragBy(d.x, d.y) }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${item.icon} ${item.label}", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("✕", fontSize = 18.sp, modifier = Modifier.clip(CircleShape).clickable { host.close() }.padding(6.dp))
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+fun Panel(item: MenuItem, host: PanelHost, waterGoal: Int) = PanelFrame(item, host) {
+    when (item) {
+        MenuItem.REMIND -> RemindPanel(host)
+        MenuItem.CALC -> CalcPanel(host)
+        MenuItem.NOTE -> NotePanel(host)
+        MenuItem.DECIDE -> DecidePanel(host)
+        MenuItem.WATER -> WaterPanel(host, waterGoal)
+        MenuItem.FEED -> FeedPanel(host)
+        MenuItem.COUNTDOWN -> CountdownPanel(host)
+    }
+}
+
+@Composable
+private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) =
+    FilterChip(selected, onClick, label = { Text(text, fontSize = 12.sp) }, modifier = Modifier.height(30.dp))
+
+@Composable
+private fun Stepper(label: String, value: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SmallBtn("−") { onChange(value - 1) }
+        Text("$value$label", Modifier.widthIn(min = 44.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+        SmallBtn("+") { onChange(value + 1) }
+    }
+}
+
+@Composable
+private fun SmallBtn(t: String, onClick: () -> Unit) =
+    Box(Modifier.size(30.dp).clip(CircleShape).background(Cream).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(t, fontWeight = FontWeight.Bold)
+    }
+
+@Composable
+private fun ListRow(main: String, sub: String, onDelete: () -> Unit) {
+    HorizontalDivider(color = Color(0xFFEEEEEE))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(main, Modifier.weight(1f), fontSize = 13.sp, maxLines = 2)
+        Text(sub, color = Color.Gray, fontSize = 12.sp)
+        Text("✕", color = Color.Gray, modifier = Modifier.clip(CircleShape).clickable(onClick = onDelete).padding(6.dp))
+    }
+}
+
+// ================= ⏰ 提醒 =================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ColumnScope.RemindPanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var mins by remember { mutableIntStateOf(15) }
+    var fixed by remember { mutableStateOf(false) }
+    val now = remember { LocalDateTime.now() }
+    var hour by remember { mutableIntStateOf((now.hour + 1) % 24) }
+    var minute by remember { mutableIntStateOf(0) }
+    var repeat by remember { mutableStateOf(Reminder.ONCE) }
+
+    OutlinedTextField(text, { text = it }, placeholder = { Text("要提醒什麼？例如：喝水") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(5, 15, 30, 60).forEach { m -> Chip(if (m < 60) "$m 分" else "1 小時", !fixed && mins == m) { fixed = false; mins = m; if (repeat == Reminder.DAILY) repeat = Reminder.ONCE } }
+        Chip("指定時間", fixed) { fixed = true; if (repeat == Reminder.EVERY) repeat = Reminder.ONCE }
+    }
+    if (fixed) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Stepper(" 點", hour) { hour = (it + 24) % 24 }
+        Stepper(" 分", minute) { minute = (it + 60) % 60 }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Chip("只一次", repeat == Reminder.ONCE) { repeat = Reminder.ONCE }
+        if (fixed) Chip("每天", repeat == Reminder.DAILY) { repeat = Reminder.DAILY }
+        else Chip("每 $mins 分鐘", repeat == Reminder.EVERY) { repeat = Reminder.EVERY }
+    }
+    Button(
+        onClick = {
+            val at = if (fixed) {
+                var t = LocalDateTime.now().withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+                if (!t.isAfter(LocalDateTime.now())) t = t.plusDays(1)
+                t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            } else System.currentTimeMillis() + mins * 60_000L
+            PetData.addReminder(ctx, Reminder(System.currentTimeMillis(), text.trim(), at, repeat, mins))
+            host.say("好，我會記得提醒你 👌")
+            text = ""
+        },
+        enabled = text.isNotBlank(), modifier = Modifier.align(Alignment.End),
+    ) { Text("加入") }
+
+    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        PetData.reminders.sortedBy { it.at }.forEach { r ->
+            val t = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(r.at), ZoneId.systemDefault())
+            val sub = when (r.repeat) {
+                Reminder.DAILY -> "每天 %02d:%02d".format(t.hour, t.minute)
+                Reminder.EVERY -> "每 ${r.everyMin} 分"
+                else -> "%02d:%02d".format(t.hour, t.minute)
+            }
+            ListRow(r.text, sub) { PetData.removeReminder(ctx, r) }
+        }
+    }
+}
+
+// ================= 🧮 計算機 =================
+
+@Composable
+fun CalcPanel(host: PanelHost) {
+    var expr by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf("0") }
+    val clip = LocalClipboardManager.current
+    Text(expr.ifEmpty { " " }, Modifier.fillMaxWidth(), textAlign = TextAlign.End, color = Color.Gray, fontSize = 13.sp, maxLines = 1)
+    Text(shown, Modifier.fillMaxWidth(), textAlign = TextAlign.End, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    val keys = listOf("C", "⌫", "%", "÷", "7", "8", "9", "×", "4", "5", "6", "−", "1", "2", "3", "+", "0", ".", "📋", "=")
+    keys.chunked(4).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { k ->
+                val op = k in listOf("%", "÷", "×", "−", "+")
+                val bg = when { k == "=" -> Orange; op -> Color(0xFFFBD9C6); else -> Cream }
+                val fg = when { k == "=" -> Color.White; op -> Color(0xFFB8461A); else -> Color.Black }
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp)).background(bg).clickable {
+                        when (k) {
+                            "C" -> { expr = ""; shown = "0" }
+                            "⌫" -> { expr = expr.dropLast(1); shown = Calc.eval(expr)?.let(Calc::format) ?: shown }
+                            "📋" -> { clip.setText(AnnotatedString(shown.replace(",", ""))); host.say("複製好了 📋") }
+                            "=" -> Calc.eval(expr)?.let { v ->
+                                shown = Calc.format(v); host.say("${Calc.format(v)}！"); host.cheer()
+                            } ?: host.say("咦？算式怪怪的")
+                            else -> { expr += k; Calc.eval(expr)?.let { shown = Calc.format(it) } }
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Text(k, color = fg, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            }
+        }
+    }
+}
+
+// ================= 📝 便利貼 =================
+
+@Composable
+fun NotePanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(text, { text = it }, placeholder = { Text("記一句話…") }, singleLine = true, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(6.dp))
+        Button(onClick = { PetData.addNote(ctx, text.trim()); host.say("我幫你拿著 📝"); text = "" }, enabled = text.isNotBlank()) { Text("貼") }
+    }
+    Text("選一張讓牠拿著，點寵物就會唸出來。", fontSize = 11.sp, color = Color.Gray)
+    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+        PetData.notes.forEach { n ->
+            val pinned = PetData.pinnedNote == n.id
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (pinned) Color(0xFFFFF59D) else Color(0xFFFFFDE7))
+                    .clickable { PetData.pinnedNote = if (pinned) -1L else n.id; PetData.save(ctx) }.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (pinned) "📌" else "　", fontSize = 13.sp)
+                Text(n.text, Modifier.weight(1f).padding(start = 4.dp), fontSize = 13.sp)
+                TextButton(onClick = { PetData.removeNote(ctx, n); host.say("撕掉了！") }, contentPadding = PaddingValues(4.dp)) { Text("撕掉", fontSize = 12.sp) }
+            }
+        }
+    }
+}
+
+// ================= 🎲 幫我決定 =================
+
+@Composable
+fun DecidePanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    var tab by remember { mutableIntStateOf(0) }
+    var result by remember { mutableStateOf("") }
+    var dice by remember { mutableIntStateOf(1) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("抽選項", "骰子", "硬幣").forEachIndexed { i, t -> Chip(t, tab == i) { tab = i; result = "" } }
+    }
+    when (tab) {
+        0 -> {
+            OutlinedTextField(
+                PetData.decideOptions, { PetData.decideOptions = it; PetData.save(ctx) },
+                label = { Text("選項（一行一個）") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = {
+                val opts = PetData.decideOptions.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                result = opts.randomOrNull() ?: ""
+                if (result.isNotEmpty()) { host.cheer(); host.say("就決定是…$result！") }
+            }, modifier = Modifier.fillMaxWidth()) { Text("幫我抽！") }
+        }
+        1 -> {
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("幾顆：", fontSize = 13.sp); Stepper(" 顆", dice) { dice = it.coerceIn(1, 3) } }
+            Button(onClick = {
+                val faces = "⚀⚁⚂⚃⚄⚅"
+                val r = List(dice) { (1..6).random() }
+                result = r.joinToString(" ") { faces[it - 1].toString() } + if (dice > 1) "  = ${r.sum()}" else "  (${r[0]})"
+                host.cheer(); host.say("擲出 ${r.joinToString("、")}！")
+            }, modifier = Modifier.fillMaxWidth()) { Text("擲骰子 🎲") }
+        }
+        else -> Button(onClick = {
+            result = if ((0..1).random() == 0) "正面 🪙" else "反面 🪙"
+            host.cheer(); host.say(result)
+        }, modifier = Modifier.fillMaxWidth()) { Text("擲硬幣") }
+    }
+    if (result.isNotEmpty()) Text(result, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Orange)
+}
+
+// ================= 💧 喝水 =================
+
+@Composable
+fun WaterPanel(host: PanelHost, goal: Int) {
+    val ctx = LocalContext.current
+    val cups = PetData.waterCups
+    Text("今天 $cups / $goal 杯", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        repeat(maxOf(goal, cups)) { i -> Text(if (i < cups) "💧" else "○", fontSize = 20.sp, color = Color(0xFF90CAF9)) }
+    }
+    LinearProgressIndicator({ (cups / goal.toFloat()).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = Color(0xFF29B6F6))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            PetData.drink(ctx, 1); host.cheer()
+            host.say(if (PetData.waterCups >= goal) "今天的目標達成了！🎉" else "咕嚕咕嚕～")
+        }, modifier = Modifier.weight(1f)) { Text("+1 杯") }
+        OutlinedButton(onClick = { PetData.drink(ctx, -1) }) { Text("少記一杯") }
+    }
+    Text("喝太少的話，牠會變得乾巴巴、沒什麼顏色喔。", fontSize = 11.sp, color = Color.Gray)
+}
+
+// ================= 🍤 餵食與親密度 =================
+
+@Composable
+fun FeedPanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    val pts = PetData.affection
+    val next = Accessory.entries.firstOrNull { pts < it.need }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("親密度 ❤️ $pts", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Button(onClick = { val msg = PetData.feed(ctx); host.say(msg); if (!msg.startsWith("吃飽")) host.cheer() }) { Text("餵食 🍤") }
+    }
+    if (next != null) {
+        val prev = Accessory.entries.lastOrNull { pts >= it.need }?.need ?: 0
+        LinearProgressIndicator({ (pts - prev) / (next.need - prev).toFloat() }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+        Text("再 ${next.need - pts} 點解鎖 ${next.label}", fontSize = 12.sp, color = Color.Gray)
+    } else Text("全部配件都解鎖了！", fontSize = 12.sp, color = Color.Gray)
+    Text("摸摸牠、餵食、喝水都會增加親密度。", fontSize = 11.sp, color = Color.Gray)
+    HorizontalDivider()
+    Text("配件", fontWeight = FontWeight.Bold)
+    Accessory.entries.forEach { a ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) Color.Black else Color.LightGray)
+            if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it); if (it) host.say("好看嗎？✨") })
+            else Text("🔒 ${a.need}", color = Color.Gray, fontSize = 12.sp)
+        }
+    }
+}
+
+// ================= ⏳ 倒數日 =================
+
+@Composable
+fun ColumnScope.CountdownPanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    val today = remember { LocalDate.now() }
+    var name by remember { mutableStateOf("") }
+    var month by remember { mutableIntStateOf(today.monthValue) }
+    var day by remember { mutableIntStateOf(today.dayOfMonth) }
+    var yearly by remember { mutableStateOf(false) }
+    OutlinedTextField(name, { name = it }, placeholder = { Text("例如：旅行、生日") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Stepper(" 月", month) { month = (it + 11) % 12 + 1 }
+        Stepper(" 日", day) { day = (it + 30) % 31 + 1 }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(yearly, { yearly = it }); Text("每年重複（生日、紀念日）", fontSize = 13.sp)
+    }
+    Button(onClick = {
+        val d = runCatching { LocalDate.of(today.year, month, day.coerceAtMost(java.time.YearMonth.of(today.year, month).lengthOfMonth())) }.getOrNull() ?: return@Button
+        val date = if (d.isBefore(today)) d.plusYears(1) else d
+        val c = Countdown(System.currentTimeMillis(), name.trim(), date, yearly)
+        PetData.addCountdown(ctx, c)
+        host.say("${c.name}還有 ${DateMath.daysLeft(c, today)} 天！")
+        name = ""
+    }, enabled = name.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("加入") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("讓牠舉著最近的一個", Modifier.weight(1f), fontSize = 13.sp)
+        Switch(PetData.holdCountdown, { PetData.holdCountdown = it; PetData.save(ctx) })
+    }
+    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        PetData.countdowns.sortedBy { DateMath.daysLeft(it, today) }.forEach { c ->
+            val left = DateMath.daysLeft(c, today)
+            ListRow(c.name + if (c.yearly) " 🔁" else "", if (left == 0L) "就是今天！" else if (left > 0) "還有 $left 天" else "已過") {
+                PetData.removeCountdown(ctx, c)
+            }
+        }
+    }
+}
+
