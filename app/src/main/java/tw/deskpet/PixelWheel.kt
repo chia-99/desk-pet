@@ -25,7 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** 輪盤用的 12×12 像素圖示 */
@@ -115,21 +118,49 @@ fun wheelRadius(n: Int): Dp = maxOf(118, 27 * (n - 1)).dp
 
 /** 第 i 顆按鈕中心相對寵物中心的位置（dp），輪盤畫圖和「滑過去選」的判斷共用 */
 fun wheelSlot(i: Int, n: Int, fanLeft: Boolean): Pair<Float, Float> {
-    val t = if (n == 1) 0.5 else i.toDouble() / (n - 1)
-    val rad = Math.toRadians(if (fanLeft) 100.0 + 160.0 * t else 80.0 - 160.0 * t)
+    val rad = Math.toRadians(wheelAngle(i, n, fanLeft))
     val r = wheelRadius(n).value
     return Pair(r * cos(rad).toFloat(), -r * sin(rad).toFloat())
 }
 
-/** 手指在 (fx, fy)（dp，相對寵物中心）時指到哪一顆，沒有就 -1 */
-fun wheelHit(fx: Float, fy: Float, n: Int, fanLeft: Boolean): Int {
-    var best = -1; var bestD = 46f * 46f
+/** 第 i 顆按鈕的角度（度，0 = 正右、逆時針為正） */
+private fun wheelAngle(i: Int, n: Int, fanLeft: Boolean): Double {
+    val t = if (n == 1) 0.5 else i.toDouble() / (n - 1)
+    return if (fanLeft) 100.0 + 160.0 * t else 80.0 - 160.0 * t
+}
+
+/** 環狀／扇形判斷：按鈕內外各留這麼寬（dp） */
+const val WHEEL_BAND = 48f
+
+/**
+ * 手指在 (fx, fy)（dp，相對寵物中心）時指到哪一顆，沒有就 -1。
+ * mode 0：只有按鈕本身；1：按鈕那一圈（內外各 [WHEEL_BAND]）；2：從那一圈往外整個扇形
+ */
+fun wheelHit(fx: Float, fy: Float, n: Int, fanLeft: Boolean, mode: Int = 1): Int {
+    if (n <= 0) return -1
+    if (mode == 0) {
+        var best = -1; var bestD = 46f * 46f
+        for (i in 0 until n) {
+            val (x, y) = wheelSlot(i, n, fanLeft)
+            val d = (fx - x) * (fx - x) + (fy - y) * (fy - y)
+            if (d < bestD) { bestD = d; best = i }
+        }
+        return best
+    }
+    val r = hypot(fx, fy)
+    val R = wheelRadius(n).value
+    if (r < R - WHEEL_BAND) return -1                       // 太靠近寵物：取消
+    if (mode == 1 && r > R + WHEEL_BAND) return -1          // 滑過頭：取消
+    val a = Math.toDegrees(atan2(-fy.toDouble(), fx.toDouble()))
+    val step = if (n == 1) 40.0 else 160.0 / (n - 1)
+    var best = -1; var bestD = Double.MAX_VALUE
     for (i in 0 until n) {
-        val (x, y) = wheelSlot(i, n, fanLeft)
-        val d = (fx - x) * (fx - x) + (fy - y) * (fy - y)
+        var d = abs(a - wheelAngle(i, n, fanLeft)) % 360.0
+        if (d > 180.0) d = 360.0 - d
         if (d < bestD) { bestD = d; best = i }
     }
-    return best
+    // 頭尾兩顆外側只多留半格，不然整圈都會選到
+    return if (bestD <= minOf(step / 2 + 4.0, 30.0)) best else -1
 }
 
 

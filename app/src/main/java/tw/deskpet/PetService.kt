@@ -252,6 +252,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             climb = cfg.climb && wheel == null,
             climbChance = listOf(0.2f, 0.45f, 0.8f)[cfg.climbFreq.coerceIn(0, 2)],
             struggle = cfg.struggle,
+            chute = cfg.chute,
             unit = density,
             topY = screenSize().second * 0.12f,
         )
@@ -319,6 +320,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
         var bubbleUntil = 0f
         var clock = 0f
+        /** 手電筒在這隻手上打開的時間（clock） */
+        var torchAt = -99f
         var lastTouch = 0f
         var deco = Deco()
         var scale = 1f
@@ -455,11 +458,17 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                     rate > 0f || !cfg.thinkAnim -> 1e6f      // 不播動畫：停在打字姿勢
                     else -> 0f                               // 沒在打字：思考
                 }
-            } else if (brain.state == PetState.TYPING) brain.stopTyping()
+            } else if (brain.state == PetState.TYPING) brain.stopTyping(cfg.gravity, cfg.chute)
 
             brain.tick(dt, sw, floor, p)
             updatePass()
-            deco = d.copy(thought = brain.thoughtDots(), tilt = brain.tilt, torch = index == 0 && Torch.on.value)
+            val holding = this === torchHolder && Torch.on.value
+            deco = d.copy(thought = brain.thoughtDots(), tilt = brain.tilt, torch = holding, torchT = if (holding) clock - torchAt else 99f)
+            when (brain.chuteSay) {
+                1 -> say("噗！開傘～", 1.5f)
+                2 -> say("安全降落！", 1.5f)
+            }
+            brain.chuteSay = 0
             if (brain.talkRequest) {
                 brain.talkRequest = false
                 if (brain.state != PetState.STANDBY) chatter()?.let { say(it) }
@@ -566,7 +575,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     /** 手指移到 (rawX, rawY)：更新指到的那顆，回傳是否換了一顆 */
     private fun wheelHoverAt(rawX: Float, rawY: Float): Boolean {
-        val i = wheelHit((rawX - wheelCx) / density, (rawY - wheelCy) / density, wheelItems.size, wheelFanLeft)
+        val i = wheelHit((rawX - wheelCx) / density, (rawY - wheelCy) / density, wheelItems.size, wheelFanLeft, cfg.wheelHit)
         if (i == wheelHover.value) return false
         wheelHover.value = i
         return i >= 0
@@ -575,12 +584,13 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     /** 拖曳中的輪盤放開：在某顆上就打開它，空白處什麼都不做 */
     private fun finishLiveWheel() {
         val item = wheelItems.getOrNull(wheelHover.value)
+        val who = wheelPet
         closeWheel()
-        if (item != null) pick(item)
+        if (item != null) pick(item, who)
     }
 
-    private fun pick(item: MenuItem) {
-        if (item == MenuItem.TORCH) toggleTorch() else openPanel(item)
+    private fun pick(item: MenuItem, who: Pet? = null) {
+        if (item == MenuItem.TORCH) setTorch(!Torch.on.value, who) else openPanel(item)
     }
 
     private fun openWheel(pet: Pet, live: Boolean = false) {
@@ -607,7 +617,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val dk = dark()
         val v = owner.composeView(this) {
             PetTheme(dk) {
-                Wheel(items, pcx.dp, pcy.dp, onPick = { item -> closeWheel(); pick(item) }, onClose = { closeWheel() },
+                Wheel(items, pcx.dp, pcy.dp, onPick = { item -> val who = wheelPet; closeWheel(); pick(item, who) }, onClose = { closeWheel() },
                     dark = dk, fanLeft = fanLeft, hover = wheelHover.value)
             }
         }
@@ -683,7 +693,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
 
         private fun onSingle() {
-            if (pet === pets.firstOrNull() && Torch.on.value) { setTorch(false); return }   // 手電筒開著：點一下關掉
+            if (pet === torchHolder && Torch.on.value) { setTorch(false); return }   // 手電筒開著：點一下關掉
             when (pet.brain.state) {
                 PetState.STANDBY -> if (!cfg.wakeDouble) pet.wakeUp()
                 PetState.TYPING -> Unit
@@ -707,7 +717,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
 
         /** 需不需要等等看是不是雙擊 */
-        private fun waitForDouble(): Boolean = if (pet === pets.firstOrNull() && Torch.on.value) false else when (pet.brain.state) {
+        private fun waitForDouble(): Boolean = if (pet === torchHolder && Torch.on.value) false else when (pet.brain.state) {
             PetState.STANDBY -> cfg.wakeDouble
             PetState.TYPING -> false
             else -> GestureAction.of(cfg.doubleTap) != GestureAction.NONE
@@ -777,19 +787,33 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var torchShown = false
     private var torchAsked = 0L
 
-    private fun setTorch(on: Boolean) {
-        val pet = pets.firstOrNull()
-        if (!Torch.set(this, on, cfg.torchLevel)) { pet?.say(if (on) "這支手機好像沒有閃光燈耶 😢" else "關不掉…"); return }
-        pet?.brain?.poke()
-        pet?.say(if (on) "我來照路！🔦" else "關燈囉 💡")
-        torchAsked = System.currentTimeMillis()
+    /** 拿著手電筒的那隻：從輪盤打開的那隻，沒有就第一隻 */
+    private var torchPet: Pet? = null
+    private val torchHolder: Pet? get() = torchPet?.takeIf { it in pets } ?: pets.firstOrNull()
+
+    /** 開燈：停在現在的位置（開輪盤的地方）舉著手電筒，播開燈動畫 */
+    private fun beginTorch(pet: Pet) {
+        if (pet.brain.torchHold) return
+        pet.torchAt = pet.clock
+        pet.brain.hold()
     }
 
-    private fun toggleTorch() = setTorch(!Torch.on.value)
+    private fun setTorch(on: Boolean, who: Pet? = null) {
+        if (on && who != null) torchPet = who
+        val pet = torchHolder
+        if (!Torch.set(this, on, cfg.torchLevel)) { pet?.say(if (on) "這支手機好像沒有閃光燈耶 😢" else "關不掉…"); return }
+        if (pet != null) {
+            if (on) beginTorch(pet) else { pet.brain.unhold(); torchPet = null }
+            pet.say(if (on) "我來照路！🔦" else "關燈囉 💡")
+        }
+        torchAsked = System.currentTimeMillis()
+    }
 
     /** 每幀：通知列跟著手電筒狀態；開太久問一下 */
     private fun torchTick() {
         val on = Torch.on.value
+        // 從快速設定開關手電筒也一樣：開了就站好舉著，關了就恢復自由
+        torchHolder?.let { if (on) beginTorch(it) else if (it.brain.torchHold) { it.brain.unhold(); torchPet = null } }
         if (on != torchShown) {
             torchShown = on
             if (on) torchAsked = System.currentTimeMillis()

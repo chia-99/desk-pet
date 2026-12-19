@@ -394,6 +394,7 @@ private fun BehavePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("會爬牆", cfg.climb, "走到左右邊時有機會爬上去，掛一陣子再下來") { update(cfg.copy(climb = it)) }
         if (cfg.climb) Choice("爬牆頻率", listOf(0 to "少", 1 to "中", 2 to "多"), cfg.climbFreq) { update(cfg.copy(climbFreq = it)) }
         SwitchRow("抓起來會掙扎、甩出去會頭暈", cfg.struggle) { update(cfg.copy(struggle = it)) }
+        SwitchRow("降落傘", cfg.chute, "往下掉時打開降落傘慢慢飄下來；用力甩到轉圈時不會開") { update(cfg.copy(chute = it)) }
     }
 }
 
@@ -422,6 +423,12 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         Choice("位置", listOf(true to "右邊", false to "左邊"), cfg.zoneRight) { update(cfg.copy(zoneRight = it)) }
         IntSlider("上下位置", cfg.zonePos, 15..85, "%") { update(cfg.copy(zonePos = it)) }
         IntSlider("大小", cfg.zoneSize, 32..72, " dp") { update(cfg.copy(zoneSize = it)) }
+        Choice("滑動選取範圍", listOf(0 to "小", 1 to "中", 2 to "大"), cfg.wheelHit) { update(cfg.copy(wheelHit = it)) }
+        Hint(when (cfg.wheelHit) {
+            0 -> "小：手指要停在按鈕上才算。"
+            2 -> "大：往按鈕的方向滑過去就算，滑再遠都可以；只有在寵物旁邊放開才取消。"
+            else -> "中：按鈕那一圈（內外各約一顆按鈕寬）都算，按鈕之間的縫隙算給比較近的那顆；滑太遠或在寵物旁邊放開就取消。"
+        })
     }
     Group("輪盤項目與順序") {
         val chosen = cfg.menuItems()
@@ -562,7 +569,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
     }
     Group("關於") {
-        Text("桌寵 v1.3")
+        Text("桌寵 v1.3.1")
     }
 }
 

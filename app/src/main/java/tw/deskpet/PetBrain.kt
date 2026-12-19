@@ -8,10 +8,16 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY, LAND, HOLD }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
+    companion object {
+        /** 撐傘時往下飄的速度（dp/s） */
+        const val CHUTE_VY = 230f
+        private const val SWAY_W = 2.6f
+    }
+
     data class Params(
         val speed: Float,           // 走路速度 px/s
         val activity: Float,        // 活潑度 0..1
@@ -29,6 +35,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         val struggle: Boolean = true, // 抓起來掙扎、撞牆頭暈
         val unit: Float = 1f,       // 1dp 是幾 px，用來換算速度門檻
         val topY: Float = 0f,       // 爬牆最高到哪裡
+        val chute: Boolean = false, // 往下掉時開降落傘
     )
 
     var x = 0f; var y = 0f
@@ -53,6 +60,17 @@ class PetBrain(private val rnd: Random = Random.Default) {
     /** 掛在牆上做什麼：0 看你、1 揮鉗子、2 打瞌睡 */
     var hangMode = 0; private set
 
+    /** 降落傘打開了 */
+    var chute = false; private set
+    /** 鍵盤收起的降落要說的話：1 開傘、2 安全降落，由外面讀取後清掉 */
+    var chuteSay = 0
+    private var chuteTime = 0f
+    private var chuteTalk = false     // 這次降落是鍵盤收起來的（會說話）
+    private var glide = false         // 沒有重力：撐著傘飄回原位
+
+    /** 舉著手電筒：停在原地照著，不走也不掉 */
+    var torchHold = false; private set
+
     private var stateLen = 1f
     private var climbDir = -1f       // -1 往上爬、1 往下爬
     private var climbTarget = 0f
@@ -68,6 +86,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         state = s; stateTime = 0f; stateLen = len
         if (s != PetState.HAPPY) hop = 0f
         if (s != PetState.DRAGGED && s != PetState.FALLING) { tilt = 0f; spinning = false }
+        if (s != PetState.FALLING) { chute = false; glide = false }
         if (s == PetState.DRAGGED) { lastDragX = Float.NaN; tilt = 0f }
     }
 
@@ -159,11 +178,20 @@ class PetBrain(private val rnd: Random = Random.Default) {
                 if (stateTime > stateLen) leaveWall(p.gravity)
             }
             PetState.DIZZY -> if (stateTime > 1.5f) go(PetState.IDLE, idleLen(p))
+            PetState.LAND -> if (stateTime > 0.8f) go(PetState.IDLE, idleLen(p))
+            PetState.HOLD -> { idleTotal = 0f; vx = 0f; vy = 0f }
             PetState.TYPING -> {
                 if (typingInterval > 0f) thinkTime = 0f else thinkTime += dt
             }
-            PetState.FALLING -> {
-                if (p.gravity) vy += p.g * dt
+            PetState.FALLING -> if (glide) glideHome(dt, p) else {
+                // 沒有在轉圈、離地面還有一段距離，開始往下掉就開傘
+                if (p.gravity && p.chute && !chute && !spinning && vy > 0f && stateTime > 0.15f && maxY - y > h * 0.8f) openChute()
+                if (chute) {
+                    chuteTime += dt
+                    vy += (CHUTE_VY * p.unit - vy) * (dt * 5f).coerceAtMost(1f)
+                    vx *= exp(-3f * dt)
+                    x += sway(p) * dt
+                } else if (p.gravity) vy += p.g * dt
                 else { val k = exp(-4f * dt); vx *= k; vy *= k }
                 x += vx * dt
                 y += vy * dt
@@ -173,6 +201,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
                 if (x > maxX) { x = maxX; if (wallHit) hardHit = true; vx = -vx * 0.5f }
                 if (y < 0f) { y = 0f; vy = -vy * 0.3f }
                 if (spinning) tilt += (if (vx >= 0) 1 else -1) * 540f * dt
+                else if (chute) tilt += (sin(chuteTime * SWAY_W) * 12f - tilt) * (dt * 6f).coerceAtMost(1f)
                 else tilt *= exp(-6f * dt)
                 if (p.gravity) {
                     vx *= exp(-0.8f * dt)
@@ -187,8 +216,10 @@ class PetBrain(private val rnd: Random = Random.Default) {
             }
         }
 
+        // 拿著手電筒：落地後就站好照著
+        if (torchHold && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP)) { vx = 0f; go(PetState.HOLD) }
         // 有重力時，停在半空中（例如剛關掉又打開重力、螢幕旋轉）就掉下去
-        if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP || state == PetState.DIZZY) && y < maxY - 0.5f) {
+        if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP || state == PetState.DIZZY || state == PetState.LAND) && y < maxY - 0.5f) {
             vx = 0f; vy = 0f; go(PetState.FALLING)
         }
         if (state != PetState.DRAGGED && state != PetState.TYPING) {
@@ -198,9 +229,33 @@ class PetBrain(private val rnd: Random = Random.Default) {
     }
 
     private fun land(p: Params) {
+        if (chute) {
+            hardHit = false
+            if (chuteTalk) chuteSay = 2
+            chuteTalk = false
+            go(PetState.LAND, 0.8f)
+            return
+        }
         val dizzy = hardHit && p.struggle
         hardHit = false
         go(if (dizzy) PetState.DIZZY else PetState.IDLE, idleLen(p))
+    }
+
+    private fun openChute() { chute = true; chuteTime = 0f; hardHit = false; vy = vy.coerceAtMost(300f) }
+
+    /** 撐著傘左右飄（px/s） */
+    private fun sway(p: Params) = sin(chuteTime * SWAY_W) * 45f * p.unit
+
+    /** 沒有重力：撐著傘飄回打字前的位置 */
+    private fun glideHome(dt: Float, p: Params) {
+        chuteTime += dt
+        val dx = homeX - x; val dy = homeY - y
+        val d = hypot(dx, dy)
+        val step = CHUTE_VY * p.unit * dt
+        if (d <= step) { x = homeX; y = homeY; vx = 0f; vy = 0f; land(p); return }
+        x += dx / d * step + sway(p) * dt
+        y += dy / d * step
+        tilt += (sin(chuteTime * SWAY_W) * 12f - tilt) * (dt * 6f).coerceAtMost(1f)
     }
 
     fun startDrag() { idleTotal = 0f; vx = 0f; vy = 0f; hardHit = false; go(PetState.DRAGGED) }
@@ -212,6 +267,22 @@ class PetBrain(private val rnd: Random = Random.Default) {
         go(PetState.FALLING)
         tilt = keep
         spinning = hypot(vx, vy) > 1600f * unit     // 用力甩：邊飛邊轉圈
+        // 拿著手電筒時拖到哪就停在哪照（甩出去的話落地後再站好）
+        if (torchHold && !spinning) { vx = 0f; vy = 0f; go(PetState.HOLD) }
+    }
+
+    /** 打開手電筒：停在現在的位置舉著 */
+    fun hold() {
+        torchHold = true
+        if (state == PetState.DRAGGED || state == PetState.TYPING || state == PetState.STANDBY) return
+        if (onWall()) { y = lastMaxY; facing = -wallSide }
+        vx = 0f; vy = 0f; hop = 0f; go(PetState.HOLD)
+    }
+
+    /** 關掉手電筒：恢復自由（有重力就掉下去，會開降落傘） */
+    fun unhold() {
+        torchHold = false
+        if (state == PetState.HOLD) { vx = 0f; vy = 0f; go(PetState.FALLING) }
     }
 
     /** 從牆上下來：有重力就鬆手掉下來，沒有就慢慢爬下來 */
@@ -230,10 +301,14 @@ class PetBrain(private val rnd: Random = Random.Default) {
         go(PetState.TYPING)
     }
     fun moveTypingSpot(tx: Float, ty: Float) { x = tx; y = ty }
-    fun stopTyping() {
+    /** 鍵盤收起來：開降落傘從原地飄下來（沒重力就飄回原位）；不開傘就直接回原位 */
+    fun stopTyping(gravity: Boolean = true, withChute: Boolean = false) {
         if (state != PetState.TYPING) return
-        x = homeX; y = homeY; typingInterval = 0f
+        typingInterval = 0f; vx = 0f; vy = 0f
+        if (!withChute) { x = homeX; y = homeY; go(PetState.FALLING); return }
         go(PetState.FALLING)
+        openChute(); chuteTalk = true; chuteSay = 1
+        glide = !gravity
     }
 
     /** 待機：停在原地不動 */
@@ -252,7 +327,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
 
     /** 被點一下：醒來、開心跳一下 */
     fun poke() {
-        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY) return
+        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY || state == PetState.HOLD) return
         if (onWall()) { hangMode = 1; go(PetState.HANG, 2f); return }   // 在牆上：揮揮鉗子
         idleTotal = 0f; vx = 0f; go(PetState.HAPPY)
     }
@@ -273,7 +348,10 @@ class PetBrain(private val rnd: Random = Random.Default) {
             (stateTime / 0.12f).toInt() % 2 == 0 -> Pose.HAPPY
             else -> Pose.IDLE_A
         }
-        PetState.FALLING -> if (struggling) { if ((stateTime / 0.1f).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B } else Pose.IDLE_A
+        PetState.LAND -> Pose.PARA_LAND
+        // 剛打開時開心地舉高，之後慢慢眨眼站著照
+        PetState.HOLD -> if (stateTime < 1.4f) Pose.HAPPY else if (stateTime % 3f < 0.15f) Pose.IDLE_B else Pose.IDLE_A
+        PetState.FALLING -> if (chute) Pose.PARA else if (struggling) { if ((stateTime / 0.1f).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B } else Pose.IDLE_A
         PetState.DIZZY -> Pose.DIZZY
         PetState.CLIMB -> if ((stateTime / 0.18f).toInt() % 2 == 0) Pose.CLIMB_A else Pose.CLIMB_B
         PetState.HANG -> when (hangMode) {

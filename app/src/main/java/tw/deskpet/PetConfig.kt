@@ -41,6 +41,7 @@ data class PetConfig(
     val climb: Boolean = true,        // 走到牆邊有機會爬上去
     val climbFreq: Int = 1,           // 0 少、1 中、2 多
     val struggle: Boolean = true,     // 抓起來會掙扎、甩出去會頭暈
+    val chute: Boolean = true,        // 往下掉時打開降落傘（甩到轉圈時不開）
     // 互動與手勢
     val tap: String = GestureAction.TALK.id,
     val doubleTap: String = GestureAction.MENU.id,
@@ -57,6 +58,7 @@ data class PetConfig(
     val zoneRight: Boolean = true,
     val zonePos: Int = 50,            // 選單區的上下位置（%）
     val zoneSize: Int = 48,           // 選單區半徑 dp
+    val wheelHit: Int = 1,            // 滑動選取範圍：0 只有按鈕、1 環狀、2 扇形
     // 鍵盤模式
     val typingDodge: Boolean = true,
     val kbRight: Boolean = true,
@@ -125,11 +127,11 @@ data class PetConfig(
         "alpha" to alpha, "count" to count, "bubbleSize" to bubbleSize, "bubbleSec" to bubbleSec,
         "speed" to speed, "activity" to activity, "gravity" to gravity, "sleepy" to sleepy,
         "sleepAfter" to sleepAfter, "sleepLen" to sleepLen,
-        "climb" to climb, "climbFreq" to climbFreq, "struggle" to struggle,
+        "climb" to climb, "climbFreq" to climbFreq, "struggle" to struggle, "chute" to chute,
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
         "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble, "standbyPass" to standbyPass,
         "autoStandby" to autoStandby,
-        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize,
+        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
         "typePass" to typePass, "torchLevel" to torchLevel, "torchRemind" to torchRemind,
         "mqText" to mqText, "mqColor" to mqColor, "mqBg" to mqBg, "mqSpeed" to mqSpeed, "mqFx" to mqFx, "mqRecent" to mqRecent,
@@ -170,14 +172,14 @@ data class PetConfig(
                 alpha = get("alpha"), count = get("count"), bubbleSize = get("bubbleSize"), bubbleSec = get("bubbleSec"),
                 speed = get("speed"), activity = get("activity"), gravity = get("gravity"), sleepy = get("sleepy"),
                 sleepAfter = get("sleepAfter"), sleepLen = get("sleepLen"),
-                climb = get("climb"), climbFreq = get("climbFreq"), struggle = get("struggle"),
+                climb = get("climb"), climbFreq = get("climbFreq"), struggle = get("struggle"), chute = get("chute"),
                 tap = get("tap"), doubleTap = get("doubleTap"), longPress = get("longPress"), canDrag = get("canDrag"),
                 standbyAlpha = get("standbyAlpha"), wakeDouble = get("wakeDouble"), standbyPass = get("standbyPass"),
                 autoStandby = get("autoStandby"),
                 menu = get("menu"),
                 // v1.2 以前沒有這個欄位：當時只有前 7 個功能
                 menuKnown = if (all.containsKey("menu") && !all.containsKey("menuKnown")) LEGACY_MENU else get("menuKnown"),
-                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"),
+                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"), wheelHit = get("wheelHit"),
                 typingDodge = get("typingDodge"), kbRight = get("kbRight"), kbScale = get("kbScale"), typeAnim = get("typeAnim"), thinkAnim = get("thinkAnim"),
                 typePass = get("typePass"), torchLevel = get("torchLevel"), torchRemind = get("torchRemind"),
                 mqText = get("mqText"), mqColor = get("mqColor"), mqBg = get("mqBg"), mqSpeed = get("mqSpeed"), mqFx = get("mqFx"), mqRecent = get("mqRecent"),
