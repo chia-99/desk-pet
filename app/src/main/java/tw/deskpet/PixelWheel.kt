@@ -34,6 +34,7 @@ object PixelIcons {
         'K' to Color(0xFF3B2A20), 'W' to Color(0xFFFFFFFF), 'R' to Color(0xFFE53935), 'Y' to Color(0xFFFFD54F),
         'y' to Color(0xFFE0B83C), 'G' to Color(0xFFB0BEC5), 'E' to Color(0xFF7CB342), 'O' to Color(0xFFFF8A50),
         'B' to Color(0xFF4FC3F7), 'b' to Color(0xFFB3E5FC), 'S' to Color(0xFFF4A261), 'P' to Color(0xFFBA68C8),
+        'D' to Color(0xFF263238), 'L' to Color(0xFFFFF9C4),
     )
     val icons = mapOf(
         "remind" to listOf(
@@ -57,6 +58,12 @@ object PixelIcons {
         "countdown" to listOf(
             ".KKKKKKKKKK.", "..KWWWWWWK..", "..KYYYYYYK..", "...KYYYYK...", "....KYYK....", ".....KK.....",
             ".....KK.....", "....KWWK....", "...KWWYWK...", "..KWWYYYWK..", "..KYYYYYYK..", ".KKKKKKKKKK."),
+        "torch" to listOf(
+            "............", "........Y..Y", ".........Y..", "KKKKKKKKK...", "KDDDDDDKLKYY", "KDRDDDDKLKYY",
+            "KDDDDDDKLKYY", "KKKKKKKKK...", ".........Y..", "........Y..Y", "............", "............"),
+        "marquee" to listOf(
+            "............", "KKKKKKKKKKKK", "KDDDDDDDDDDK", "KDYDYYDYDYDK", "KDYDYDDYYYDK", "KDDDDDDDDDDK",
+            "KKKKKKKKKKKK", ".....KK.....", ".....KK.....", ".....KK.....", "....KKKK....", "............"),
         "close" to listOf(
             "............", "..KK....KK..", "...KK..KK...", "....KKKK....", ".....KK.....", "....KKKK....",
             "...KK..KK...", "..KK....KK..", "............", "............", "............", "............"),
@@ -106,12 +113,33 @@ fun PixelButton(
 /** 輪盤半徑 */
 fun wheelRadius(n: Int): Dp = maxOf(118, 27 * (n - 1)).dp
 
+/** 第 i 顆按鈕中心相對寵物中心的位置（dp），輪盤畫圖和「滑過去選」的判斷共用 */
+fun wheelSlot(i: Int, n: Int, fanLeft: Boolean): Pair<Float, Float> {
+    val t = if (n == 1) 0.5 else i.toDouble() / (n - 1)
+    val rad = Math.toRadians(if (fanLeft) 100.0 + 160.0 * t else 80.0 - 160.0 * t)
+    val r = wheelRadius(n).value
+    return Pair(r * cos(rad).toFloat(), -r * sin(rad).toFloat())
+}
+
+/** 手指在 (fx, fy)（dp，相對寵物中心）時指到哪一顆，沒有就 -1 */
+fun wheelHit(fx: Float, fy: Float, n: Int, fanLeft: Boolean): Int {
+    var best = -1; var bestD = 46f * 46f
+    for (i in 0 until n) {
+        val (x, y) = wheelSlot(i, n, fanLeft)
+        val d = (fx - x) * (fx - x) + (fy - y) * (fy - y)
+        if (d < bestD) { bestD = d; best = i }
+    }
+    return best
+}
+
 
 @Composable
-fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit, dark: Boolean = false, fanLeft: Boolean = true) {
+fun Wheel(
+    items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onClose: () -> Unit,
+    dark: Boolean = false, fanLeft: Boolean = true, hover: Int = -1,
+) {
     val n = items.size
-    val radius = wheelRadius(n)
-    val anims = remember(n) { List(n + 1) { Animatable(0f) } }
+    val anims = remember(n) { List(n) { Animatable(0f) } }
     LaunchedEffect(n) {
         anims.forEach { a ->
             launch { a.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)) }
@@ -122,23 +150,17 @@ fun Wheel(items: List<MenuItem>, cx: Dp, cy: Dp, onPick: (MenuItem) -> Unit, onC
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (dark) 0.5f else 0.35f)).clickable(onClick = onClose)) {
         val bw = 62.dp; val bh = 52.dp
         items.forEachIndexed { i, item ->
-            // 從上到下平均分布在半圓上
-            val t = if (n == 1) 0.5 else i.toDouble() / (n - 1)
-            val deg = if (fanLeft) 100.0 + 160.0 * t else 80.0 - 160.0 * t
-            val rad = Math.toRadians(deg)
+            // 從上到下平均分布在半圓上；手指滑到的那顆放大、變橘色
+            val (sx, sy) = wheelSlot(i, n, fanLeft)
             val k = anims[i].value
-            val x = cx + radius * k * cos(rad).toFloat() - bw / 2
-            val y = cy - radius * k * sin(rad).toFloat() - bh / 2
-            PixelButton(dark, modifier = Modifier.offset(x, y).size(bw, bh).graphicsLayer { scaleX = k; scaleY = k; alpha = k.coerceIn(0f, 1f) },
+            val big = if (i == hover) 1.18f else 1f
+            val x = cx + (sx * k).dp - bw / 2
+            val y = cy + (sy * k).dp - bh / 2
+            PixelButton(dark, highlight = i == hover, modifier = Modifier.offset(x, y).size(bw, bh).graphicsLayer { scaleX = k * big; scaleY = k * big; alpha = k.coerceIn(0f, 1f) },
                 onClick = { onPick(item) }) {
                 PixelIcon(item.id, dark)
                 Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.Black, color = ink, fontFamily = FontFamily.Monospace, maxLines = 1)
             }
-        }
-        val k = anims[n].value
-        val dx = if (fanLeft) -radius * 0.45f else radius * 0.45f
-        PixelButton(dark, modifier = Modifier.offset(cx + dx * k - 18.dp, cy - 18.dp).size(36.dp).graphicsLayer { alpha = k.coerceIn(0f, 1f) }, onClick = onClose) {
-            PixelIcons.Icon("close", 18.dp, dark)
         }
     }
 }

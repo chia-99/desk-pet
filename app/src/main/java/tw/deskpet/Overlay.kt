@@ -49,9 +49,6 @@ class ZoneView(ctx: Context, private val density: Float, private val right: Bool
         style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2.5f * density
         pathEffect = DashPathEffect(floatArrayOf(8 * density, 5 * density), 0f)
     }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 12 * density; textAlign = Paint.Align.CENTER; isFakeBoldText = true
-    }
 
     override fun onDraw(c: Canvas) {
         val r = height / 2f
@@ -60,8 +57,5 @@ class ZoneView(ctx: Context, private val density: Float, private val right: Bool
         fill.color = if (hot) 0xC0D9622B.toInt() else 0x80D9622B.toInt()
         c.drawCircle(ccx, r, rr, fill)
         c.drawCircle(ccx, r, rr, ring)
-        val cx = if (right) r * 0.85f else width - r * 0.85f
-        c.drawText("放進來", cx, r - 2 * density, text)
-        c.drawText("開選單", cx, r + 13 * density, text)
     }
 }

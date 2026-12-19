@@ -95,6 +95,8 @@ fun Panel(item: MenuItem, host: PanelHost, waterGoal: Int) = PanelFrame(item, ho
         MenuItem.WATER -> WaterPanel(host, waterGoal)
         MenuItem.FEED -> FeedPanel(host)
         MenuItem.COUNTDOWN -> CountdownPanel(host)
+        MenuItem.TORCH -> TorchPanel(host)
+        MenuItem.MARQUEE -> MarqueePanel(host)
     }
 }
 
@@ -410,3 +412,75 @@ fun ColumnScope.CountdownPanel(host: PanelHost) {
     }
 }
 
+
+// ================= 🔦 手電筒 =================
+// 輪盤上選手電筒會直接開關，這個面板只在其他地方叫出時用
+
+@Composable
+private fun TorchPanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    val cfg = remember { PetConfig.load(PetConfig.prefs(ctx)) }
+    val on by Torch.on
+    if (!remember { Torch.available(ctx) }) { Text("這支手機沒有閃光燈 😢", color = Muted); return }
+    Button(
+        onClick = { if (Torch.toggle(ctx, cfg.torchLevel)) host.say(if (Torch.on.value) "我來照路！🔦" else "關燈囉") },
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+    ) { Text(if (on) "關掉手電筒" else "打開手電筒", fontSize = 18.sp) }
+}
+
+// ================= 🪧 跑馬燈 =================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MarqueePanel(host: PanelHost) {
+    val ctx = LocalContext.current
+    val prefs = remember { PetConfig.prefs(ctx) }
+    var cfg by remember { mutableStateOf(PetConfig.load(prefs)) }
+    fun update(c: PetConfig) { cfg = c; c.save(prefs) }
+
+    OutlinedTextField(cfg.mqText, { update(cfg.copy(mqText = it)) }, label = { Text("要顯示的字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    @Composable fun Dots(label: String, colors: List<Int>, selected: Int, pick: (Int) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, Modifier.width(56.dp), fontSize = 13.sp)
+            colors.forEach { c ->
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape).background(Color(c))
+                        .border(if (c == selected) 3.dp else 1.dp, if (c == selected) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
+                        .clickable { pick(c) },
+                )
+            }
+        }
+    }
+    Dots("文字顏色", MarqueeStyle.TEXT_COLORS, cfg.mqColor) { update(cfg.copy(mqColor = it)) }
+    Dots("背景", MarqueeStyle.BG_COLORS, cfg.mqBg) { update(cfg.copy(mqBg = it)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("速度", Modifier.width(56.dp), fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("慢", "中", "快", "不動").forEachIndexed { i, n -> Chip(n, cfg.mqSpeed == i) { update(cfg.copy(mqSpeed = i)) } }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("效果", Modifier.width(56.dp), fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("glow" to "發光", "blink" to "閃爍", "rainbow" to "彩虹", "none" to "無").forEach { (id, n) -> Chip(n, cfg.mqFx == id) { update(cfg.copy(mqFx = id)) } }
+        }
+    }
+    val recent = cfg.mqRecentList()
+    if (recent.isNotEmpty()) {
+        Text("最近用過", fontSize = 12.sp, color = Muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            recent.forEach { r -> Chip(r, false) { update(cfg.copy(mqText = r)) } }
+        }
+    }
+    Button(
+        onClick = {
+            val t = cfg.mqText.trim()
+            if (t.isEmpty()) { host.say("先打幾個字吧"); return@Button }
+            val list = (listOf(t) + recent.filter { it != t }).take(5)
+            update(cfg.copy(mqText = t, mqRecent = list.joinToString("\n")))
+            MarqueeActivity.start(ctx)
+            host.close()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("▶ 全螢幕播放") }
+}

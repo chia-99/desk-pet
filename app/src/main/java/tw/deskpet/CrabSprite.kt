@@ -5,7 +5,14 @@ import android.graphics.Color
 import android.graphics.Paint
 
 /** 姿勢：決定畫哪一格動畫 */
-enum class Pose { IDLE_A, IDLE_B, WALK_A, WALK_B, SLEEP, HAPPY, TYPE_A, TYPE_B, THINK }
+enum class Pose {
+    IDLE_A, IDLE_B, WALK_A, WALK_B, SLEEP, HAPPY, TYPE_A, TYPE_B, THINK,
+    DANGLE_A, DANGLE_B, DIZZY,
+    /** 爬牆系列：畫的時候整隻轉 90°，腳貼著牆 */
+    CLIMB_A, CLIMB_B, CLIMB_LOOK, CLIMB_WAVE, CLIMB_SLEEP;
+
+    val onWall get() = this == CLIMB_A || this == CLIMB_B || this == CLIMB_LOOK || this == CLIMB_WAVE || this == CLIMB_SLEEP
+}
 
 /**
  * 內建的像素螃蟹。每一格是 16×11 的字元圖：
@@ -94,6 +101,42 @@ object CrabSprite {
         ".GGGGGGGGGGGGGG.",
     )
 
+    /** 被拎起來：鉗子舉高、嘴巴張開、腳在空中踢 */
+    private val DANGLE_TOP = listOf(
+        "CC............CC",
+        "C.C..P....P..C.C",
+        "CCC..D....D..CCC",
+        ".C.CBBBBBBBBC.C.",
+        "...BBBBBBBBBB...",
+        "...BKBBBBBBKB...",
+        "...BBBBMMBBBB...",
+        "...DBBBMMBBBD...",
+        "....DDDDDDDD....",
+    )
+    private val DANGLE_LEGS_A = listOf(
+        "..L..L....L..L..",
+        ".L....L..L....L.",
+    )
+    private val DANGLE_LEGS_B = listOf(
+        ".....L.LL.L.....",
+        "....L..LL..L....",
+    )
+    /** 頭暈：眼睛閉起來、嘴巴歪歪的（星星由 PetPainter 畫） */
+    private val BODY_DIZZY = listOf(
+        "...CBBBBBBBBC...",
+        "...BBKBBBBKBB...",
+        "...BBBMBBMBBB...",
+        "...DBBBMMBBBD...",
+        "....DDDDDDDD....",
+    )
+    /** 在牆上揮鉗子 */
+    private val TOP_WAVE = listOf(
+        ".CC.............",
+        "C..C..P..P......",
+        "CC.C..D..D...CC.",
+        ".CCC.BBBBBB.CCCC",
+    )
+
     val frames: Map<Pose, List<String>> = mapOf(
         Pose.IDLE_A to TOP_OPEN + BODY + LEGS_A,
         Pose.IDLE_B to TOP_CLOSED + BODY + LEGS_A,
@@ -104,6 +147,15 @@ object CrabSprite {
         Pose.TYPE_A to TYPE,
         Pose.TYPE_B to TYPE.map { it.reversed() },
         Pose.THINK to THINK,
+        Pose.DANGLE_A to DANGLE_TOP + DANGLE_LEGS_A,
+        Pose.DANGLE_B to DANGLE_TOP + DANGLE_LEGS_B,
+        Pose.DIZZY to TOP_CLOSED + BODY_DIZZY + LEGS_B,
+        // 爬牆的格子是沒轉的樣子，PetPainter 再轉 90°
+        Pose.CLIMB_A to TOP_CLOSED + BODY + LEGS_A,
+        Pose.CLIMB_B to TOP_CLOSED + BODY + LEGS_B,
+        Pose.CLIMB_LOOK to TOP_OPEN + BODY + LEGS_A,
+        Pose.CLIMB_WAVE to TOP_WAVE + BODY_HAPPY + LEGS_A,
+        Pose.CLIMB_SLEEP to SLEEP,
     )
 
     fun shade(color: Int, f: Float): Int = Color.argb(
