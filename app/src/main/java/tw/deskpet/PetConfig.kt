@@ -1,0 +1,73 @@
+package tw.deskpet
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** 所有可以自訂的設定，存在 SharedPreferences，改了以後懸浮寵物會即時更新 */
+data class PetConfig(
+    val useCustomImage: Boolean = false,
+    val customStamp: Long = 0L,      // 換圖時更新，讓服務知道要重新載入
+    val color: Int = 0xFFE8743B.toInt(),
+    val size: Int = 5,               // 每個像素幾 dp
+    val alpha: Int = 100,            // 不透明度 %
+    val count: Int = 1,
+    val speed: Int = 60,             // dp/s
+    val activity: Int = 50,          // 活潑度 %
+    val gravity: Boolean = true,
+    val sleepy: Boolean = true,
+    val chatty: Boolean = true,
+    val name: String = "小螃",
+    val phrases: String = DEFAULT_PHRASES,
+) {
+    fun phraseList(): List<String> = phrases.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun save(p: SharedPreferences) = p.edit()
+        .putBoolean("useCustomImage", useCustomImage)
+        .putLong("customStamp", customStamp)
+        .putInt("color", color)
+        .putInt("size", size)
+        .putInt("alpha", alpha)
+        .putInt("count", count)
+        .putInt("speed", speed)
+        .putInt("activity", activity)
+        .putBoolean("gravity", gravity)
+        .putBoolean("sleepy", sleepy)
+        .putBoolean("chatty", chatty)
+        .putString("name", name)
+        .putString("phrases", phrases)
+        .apply()
+
+    companion object {
+        const val PREFS = "pet"
+        const val CUSTOM_FILE = "custom_pet.png"
+        val DEFAULT_PHRASES = listOf(
+            "嗨～", "喀嚓喀嚓！", "今天也要加油喔", "橫著走比較快啦", "摸我幹嘛～", "肚子餓了…", "陪你一起工作 💪",
+        ).joinToString("\n")
+
+        val COLORS = listOf(
+            0xFFE8743B, 0xFFE53935, 0xFFF6B93B, 0xFF7CB342,
+            0xFF29B6F6, 0xFF5C6BC0, 0xFFAB47BC, 0xFFEC6FA0, 0xFF8D6E63, 0xFF78909C,
+        ).map { it.toInt() }
+
+        fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        fun load(p: SharedPreferences): PetConfig {
+            val d = PetConfig()
+            return PetConfig(
+                useCustomImage = p.getBoolean("useCustomImage", d.useCustomImage),
+                customStamp = p.getLong("customStamp", d.customStamp),
+                color = p.getInt("color", d.color),
+                size = p.getInt("size", d.size),
+                alpha = p.getInt("alpha", d.alpha),
+                count = p.getInt("count", d.count),
+                speed = p.getInt("speed", d.speed),
+                activity = p.getInt("activity", d.activity),
+                gravity = p.getBoolean("gravity", d.gravity),
+                sleepy = p.getBoolean("sleepy", d.sleepy),
+                chatty = p.getBoolean("chatty", d.chatty),
+                name = p.getString("name", d.name) ?: d.name,
+                phrases = p.getString("phrases", d.phrases) ?: d.phrases,
+            )
+        }
+    }
+}
