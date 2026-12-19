@@ -12,8 +12,8 @@ android {
         applicationId = "tw.deskpet"
         minSdk = 26          // TYPE_APPLICATION_OVERLAY 從 Android 8 開始
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {

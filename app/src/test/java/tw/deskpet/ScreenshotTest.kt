@@ -15,7 +15,7 @@ import java.io.File
 /** 只在設了 -Dshots=1 時跑，用來產生截圖檢查畫面 */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w393dp-h2300dp-xhdpi")
 class ScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val dir get() = File(System.getProperty("shotsDir") ?: "build/shots").apply { mkdirs() }

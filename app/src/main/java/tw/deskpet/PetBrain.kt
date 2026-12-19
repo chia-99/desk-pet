@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
@@ -19,6 +19,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         val sleepy: Boolean,     // 閒太久會睡覺
         val chatty: Boolean,     // 偶爾自言自語
         val g: Float = 3000f,    // 重力加速度 px/s²
+        val tired: Boolean = false, // 沒電了：走得慢、很快就睡
     )
 
     var x = 0f; var y = 0f
@@ -32,8 +33,13 @@ class PetBrain(private val rnd: Random = Random.Default) {
     /** 想說話了，由外面讀取後清掉 */
     var talkRequest = false
 
+    /** 打字動畫每格秒數，0 表示沒在打字（鉗子放著） */
+    var typingInterval = 0f
+
     private var stateLen = 1f
     private var idleTotal = 0f
+    private var homeX = 0f
+    private var homeY = 0f
 
     private fun go(s: PetState, len: Float = 1f) {
         state = s; stateTime = 0f; stateLen = len
@@ -45,7 +51,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
 
     private fun startWalk(p: Params) {
         val dir = if (rnd.nextBoolean()) 1 else -1
-        vx = dir * p.speed * rand(0.7f, 1.2f)
+        vx = dir * p.speed * rand(0.7f, 1.2f) * (if (p.tired) 0.4f else 1f)
         facing = dir
         go(PetState.WALK, rand(1.5f, 4.5f))
     }
@@ -58,10 +64,12 @@ class PetBrain(private val rnd: Random = Random.Default) {
         when (state) {
             PetState.IDLE -> {
                 idleTotal += dt
-                if (p.sleepy && idleTotal > 30f - 20f * p.activity) {
+                val sleepAfter = if (p.tired) 5f else 30f - 20f * p.activity
+                if ((p.sleepy || p.tired) && idleTotal > sleepAfter) {
                     go(PetState.SLEEP, rand(15f, 40f))
                 } else if (stateTime > stateLen) {
-                    if (rnd.nextFloat() < 0.3f + 0.65f * p.activity) startWalk(p)
+                    val walkChance = if (p.tired) 0.1f else 0.3f + 0.65f * p.activity
+                    if (rnd.nextFloat() < walkChance) startWalk(p)
                     else go(PetState.IDLE, idleLen(p))
                 }
                 if (p.chatty && rnd.nextFloat() < dt * 0.02f * (0.5f + p.activity)) talkRequest = true
@@ -79,7 +87,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
                 hop = if (stateTime < 0.5f) (sin(PI * stateTime / 0.5f) * h * 0.35f).toFloat() else 0f
                 if (stateTime > 1.2f) go(PetState.IDLE, idleLen(p))
             }
-            PetState.DRAGGED -> Unit
+            PetState.DRAGGED, PetState.TYPING -> Unit
             PetState.FALLING -> {
                 if (p.gravity) vy += p.g * dt
                 else { val k = exp(-4f * dt); vx *= k; vy *= k }
@@ -102,7 +110,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (p.gravity && (state == PetState.IDLE || state == PetState.WALK || state == PetState.SLEEP) && y < maxY - 0.5f) {
             vx = 0f; vy = 0f; go(PetState.FALLING)
         }
-        if (state != PetState.DRAGGED) {
+        if (state != PetState.DRAGGED && state != PetState.TYPING) {
             x = x.coerceIn(0f, maxX)
             y = y.coerceIn(0f, maxY)
         }
@@ -115,8 +123,23 @@ class PetBrain(private val rnd: Random = Random.Default) {
         if (abs(vx) > 30f) facing = if (vx > 0) 1 else -1
         go(PetState.FALLING)
     }
+    /** 鍵盤出現：記住原本位置，跳到指定的角落打字 */
+    fun startTyping(tx: Float, ty: Float) {
+        if (state != PetState.TYPING) { homeX = x; homeY = y }
+        x = tx; y = ty; vx = 0f; vy = 0f
+        go(PetState.TYPING)
+    }
+    /** 鍵盤高度改變時跟著移動 */
+    fun moveTypingSpot(tx: Float, ty: Float) { x = tx; y = ty }
+    /** 鍵盤收起：回到原本的位置 */
+    fun stopTyping() {
+        if (state != PetState.TYPING) return
+        x = homeX; y = homeY; typingInterval = 0f
+        go(PetState.FALLING)
+    }
+
     /** 被點一下：醒來、開心跳一下 */
-    fun poke() { idleTotal = 0f; vx = 0f; go(PetState.HAPPY) }
+    fun poke() { if (state == PetState.TYPING) return; idleTotal = 0f; vx = 0f; go(PetState.HAPPY) }
 
     fun pose(): Pose = when (state) {
         PetState.IDLE -> if ((stateTime / 0.6f).toInt() % 2 == 0) Pose.IDLE_B else Pose.IDLE_A
@@ -125,5 +148,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
         PetState.HAPPY -> Pose.HAPPY
         PetState.DRAGGED -> if ((stateTime / 0.12f).toInt() % 2 == 0) Pose.HAPPY else Pose.IDLE_A
         PetState.FALLING -> Pose.IDLE_A
+        PetState.TYPING ->
+            if (typingInterval > 0f && (stateTime / typingInterval).toInt() % 2 == 1) Pose.TYPE_B else Pose.TYPE_A
     }
 }
