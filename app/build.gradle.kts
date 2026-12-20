@@ -16,13 +16,24 @@ android {
         versionName = "1.6"
     }
 
+    // 正式簽章：GitHub 自動打包時從 Secret 還原金鑰（DESKPET_KEYSTORE 指到檔案）；
+    // 本機沒有設定就用 debug 金鑰（目前兩者是同一把，覆蓋安裝不會衝突）
+    val releaseKeystore = System.getenv("DESKPET_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseKeystore != null) create("release") {
+            storeFile = releaseKeystore
+            storePassword = System.getenv("DESKPET_STORE_PASS") ?: "android"
+            keyAlias = System.getenv("DESKPET_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("DESKPET_KEY_PASS") ?: "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // 先用 debug 金鑰簽章，方便直接安裝測試；上架前要換成自己的金鑰
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
     compileOptions {
