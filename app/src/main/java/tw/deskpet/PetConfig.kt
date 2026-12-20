@@ -110,6 +110,7 @@ data class PetConfig(
     val theme: String = "system",     // system / light / dark
     val bootStart: Boolean = false,
     val helpSeen: String = "",        // 看過哪一版的更新日誌（說明按鈕的紅點）
+    val onboarded: Boolean = false,   // 看過第一次打開的權限引導
 ) {
     fun phraseList(): List<String> = phrases.lines().map { it.trim() }.filter { it.isNotEmpty() }
     fun menuItems(): List<MenuItem> {
@@ -151,7 +152,7 @@ data class PetConfig(
         "night" to night, "fullscreenHide" to fullscreenHide,
         "sleepOn" to sleepOn, "sleepAt" to sleepAt, "sleepEvery" to sleepEvery, "sleepUntil" to sleepUntil, "sleepDays" to sleepDays, "sleepText" to sleepText,
         "chatty" to chatty, "chatFreq" to chatFreq, "name" to name, "phrases" to phrases,
-        "theme" to theme, "bootStart" to bootStart, "helpSeen" to helpSeen,
+        "theme" to theme, "bootStart" to bootStart, "helpSeen" to helpSeen, "onboarded" to onboarded,
     )
 
     companion object {
@@ -201,6 +202,8 @@ data class PetConfig(
                 sleepOn = get("sleepOn"), sleepAt = get("sleepAt"), sleepEvery = get("sleepEvery"), sleepUntil = get("sleepUntil"), sleepDays = get("sleepDays"), sleepText = get("sleepText"),
                 chatty = get("chatty"), chatFreq = get("chatFreq"), name = get("name"), phrases = get("phrases"),
                 theme = get("theme"), bootStart = get("bootStart"), helpSeen = get("helpSeen"),
+                // v1.6 以前就在用的人（已經有設定）不再跳出引導
+                onboarded = if (!all.containsKey("onboarded") && all.isNotEmpty()) true else get("onboarded"),
             )
         }
 

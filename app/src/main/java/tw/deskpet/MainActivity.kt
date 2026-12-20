@@ -53,6 +53,8 @@ class MainActivity : ComponentActivity() {
     private val canDraw = mutableStateOf(false)
     private val a11yOn = mutableStateOf(false)
     private val exactOk = mutableStateOf(true)
+    private val notifyOk = mutableStateOf(true)
+    private val batteryOk = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,23 +71,49 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
                 )
             }
+            val askOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            val openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
             PetTheme(dark) {
-                SettingsApp(
-                    cfg = cfg, update = { cfg = it; it.save(prefs) },
-                    canDraw = canDraw.value, a11yOn = a11yOn.value, exactOk = exactOk.value,
-                    askOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
-                    openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                )
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    if (!cfg.onboarded) Onboarding(
+                        cfg, Perms(notifyOk.value, canDraw.value, batteryOk.value, a11yOn.value, exactOk.value),
+                        askNotify = { if (Build.VERSION.SDK_INT >= 33) notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        askOverlay = askOverlay,
+                        askBattery = { askBattery() },
+                        openA11y = openA11y,
+                        askExact = { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },
+                    ) { start ->
+                        cfg = cfg.copy(onboarded = true); cfg.save(prefs)
+                        if (start && canDraw.value) PetService.start(this@MainActivity)
+                    } else SettingsApp(
+                        cfg = cfg, update = { cfg = it; it.save(prefs) },
+                        canDraw = canDraw.value, a11yOn = a11yOn.value, exactOk = exactOk.value,
+                        askOverlay = askOverlay, openA11y = openA11y,
+                    )
+                }
             }
         }
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+
+    /** 把桌寵從電池最佳化排除；不行的話打開電池最佳化清單 */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askBattery() {
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+    }
+
+    private fun refresh() {
+        canDraw.value = Settings.canDrawOverlays(this)
+        a11yOn.value = KeyboardWatcher.isEnabled(this)
+        exactOk.value = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        notifyOk.value = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        batteryOk.value = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
     }
 
     override fun onResume() {
         super.onResume()
-        canDraw.value = Settings.canDrawOverlays(this)
-        a11yOn.value = KeyboardWatcher.isEnabled(this)
-        exactOk.value = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        refresh()
     }
 }
 
@@ -294,6 +322,14 @@ private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, o
             }
         }
     }
+}
+
+/** 權限引導用的預覽 */
+@Composable
+fun PetPreview(cfg: PetConfig) {
+    val ctx = LocalContext.current
+    val custom = remember(cfg.customStamp) { PetPainter.loadCustom(ctx) }
+    Preview(cfg, custom)
 }
 
 /** 設定頁頂端的即時預覽，會輪流播放各種動作 */
@@ -698,6 +734,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     }
     Group("啟動") {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
+        OutlinedButton(onClick = { update(cfg.copy(onboarded = false)) }) { Text("重新看一次權限引導") }
     }
     Group("關於") {
         Text("桌寵 v${Manual.CURRENT}")
