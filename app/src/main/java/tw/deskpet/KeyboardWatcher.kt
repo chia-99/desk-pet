@@ -1,7 +1,6 @@
 package tw.deskpet
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.content.ComponentName
@@ -29,9 +28,7 @@ class KeyboardWatcher : AccessibilityService() {
         @Volatile private var self: KeyboardWatcher? = null
 
         /** 能不能代點（服務開著，而且允許執行手勢） */
-        val canTap: Boolean get() = self?.let {
-            (it.serviceInfo?.capabilities ?: 0) and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0
-        } == true
+        val canTap: Boolean get() = self != null
 
         /** 在螢幕座標 (x, y) 點一下；做不到回傳 false。done 在點完（或失敗）後呼叫 */
         fun tap(x: Float, y: Float, done: () -> Unit): Boolean {

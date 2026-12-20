@@ -434,10 +434,7 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boo
             0 -> {
                 Hint("點一下會傳到底下的 App（晚約 0.3 秒），連點兩下叫醒。只有點一下會穿透，滑動、長按不會。")
                 A11yStatus(a11yOn, openA11y)
-                if (a11yOn) {
-                    if (KeyboardWatcher.canTap) Hint("✅ 可以代點（執行手勢已允許）")
-                    else Hint("⚠️ 還不能代點：到無障礙設定把「桌寵」關掉再打開一次，讓它可以「執行手勢」。")
-                }
+                if (a11yOn) Hint("如果點了沒有穿透：到無障礙設定把「桌寵」關掉再打開一次，讓它可以「執行手勢」。")
             }
             1 -> Hint("點牠會點到底下的 App；要從通知列的「叫醒」喚醒。")
             else -> DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }

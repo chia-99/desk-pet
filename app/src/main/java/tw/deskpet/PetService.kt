@@ -53,8 +53,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         const val ACTION_TORCH_OFF = "tw.deskpet.TORCH_OFF"
         private const val CHANNEL = "pet"
         private const val NOTI_ID = 1
-        /** 系統允許點擊穿過的懸浮視窗最大不透明度（InputManager 預設 0.8） */
-        private const val MAX_PASS_ALPHA = 0.8f
         /** 給設定頁顯示「執行中」用 */
         val running = mutableStateOf(false)
         /** 給提醒廣播找到正在跑的寵物 */
@@ -376,7 +374,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         var deco = Deco()
         var scale = 1f
         private var passThrough = false
-        private var baseAlpha = 1f
         /** 休眠時代點：暫時讓開，讓那一下點到底下的 App */
         private var tapThrough = false
         private var lastState = brain.state
@@ -408,13 +405,12 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             val (w, h) = PetPainter.boxSize(cfg, density, scale)
             brain.w = w.toFloat(); brain.h = h.toFloat()
             lp.width = w; lp.height = h
-            baseAlpha = when {
+            view.alpha = when {
                 brain.state == PetState.STANDBY -> cfg.standbyAlpha / 100f
                 scale < 1f -> (cfg.alpha / 100f) * 0.85f
                 else -> cfg.alpha / 100f
             }
             updatePass()
-            applyAlpha()
             safeUpdate(view, lp)
             drawn = null
             view.invalidate()
@@ -427,16 +423,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             passThrough = pass
             lp.flags = if (pass) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            applyAlpha()
             return true
-        }
-
-        /**
-         * 透明度設在視窗上（不是畫面上）：Android 12 起，點擊要穿過別的 App 的懸浮視窗，
-         * 那個視窗最多只能 80% 不透明，不然系統會把這一下擋掉（代點的也一樣）。
-         */
-        private fun applyAlpha() {
-            lp.alpha = if (passThrough) minOf(baseAlpha, MAX_PASS_ALPHA) else baseAlpha
         }
 
         fun setShown(shown: Boolean) {
@@ -474,15 +461,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         /** 休眠時單擊穿透：寵物讓開一下，由無障礙服務在同一點代點 */
         fun passTap(x: Float, y: Float) {
-            if (!KeyboardWatcher.canTap) {
-                if (!tapWarned) {
-                    tapWarned = true
-                    android.widget.Toast.makeText(this@PetService,
-                        if (KeyboardWatcher.isEnabled(this@PetService)) "單擊穿透需要「執行手勢」：到無障礙設定把「桌寵」關掉再打開一次"
-                        else "單擊穿透需要打開無障礙服務「桌寵」", android.widget.Toast.LENGTH_LONG).show()
-                }
-                return
-            }
+            if (!KeyboardWatcher.canTap) return
             tapThrough = true
             if (updatePass()) safeUpdate(view, lp)
             val restore = Runnable { if (tapThrough) { tapThrough = false; if (updatePass()) safeUpdate(view, lp) } }
@@ -641,9 +620,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             runCatching { wm.removeView(bubble) }
         }
     }
-
-    /** 沒辦法代點時只提示一次 */
-    private var tapWarned = false
 
     private fun overlayParams(touchable: Boolean, focusable: Boolean = false) = WindowManager.LayoutParams(
         1, 1,
