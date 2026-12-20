@@ -46,6 +46,14 @@ data class PetConfig(
     val swing: Boolean = true,        // 拖曳時右上角出現鞦韆，放上去就休息
     val chute: Boolean = true,        // 往下掉時打開降落傘（甩到轉圈時不開）
     val swingCards: Boolean = true,   // 坐鞦韆時下面掛今天的提醒卡
+    val swingPole: Boolean = false,   // false：從螢幕上緣吊下來；true：從側邊伸出棍子
+    val swingX: Int = 100,            // 從上面吊：左右位置 %
+    val swingRight: Boolean = true,   // 側邊棍子：靠右邊
+    val swingY: Int = 30,             // 側邊棍子：高度（螢幕的 %）
+    // 小遊戲
+    val gameSound: Boolean = true,
+    val idleOn: Boolean = false,      // 掛機打怪開著（重開也會繼續）
+    val idleTop: Boolean = false,     // 戰鬥列放在最上面
     // 互動與手勢
     val tap: String = GestureAction.TALK.id,
     val doubleTap: String = GestureAction.MENU.id,
@@ -161,7 +169,8 @@ data class PetConfig(
         "weather" to weather, "battery" to battery, "batteryLow" to batteryLow, "waterGoal" to waterGoal,
         "hungry" to hungry, "routine" to routine, "morning" to morning, "lunch" to lunch, "dinner" to dinner,
         "night" to night, "fullscreenHide" to fullscreenHide,
-        "swingCards" to swingCards, "musicNotes" to musicNotes, "musicAmount" to musicAmount,
+        "swingCards" to swingCards, "swingPole" to swingPole, "swingX" to swingX, "swingRight" to swingRight, "swingY" to swingY,
+        "gameSound" to gameSound, "idleOn" to idleOn, "idleTop" to idleTop, "musicNotes" to musicNotes, "musicAmount" to musicAmount,
         "ttPeriods" to ttPeriods, "ttTimes" to ttTimes, "ttDays" to ttDays, "ttRemind" to ttRemind, "ttBoard" to ttBoard,
         "sleepOn" to sleepOn, "sleepAt" to sleepAt, "sleepEvery" to sleepEvery, "sleepUntil" to sleepUntil, "sleepDays" to sleepDays, "sleepText" to sleepText,
         "chatty" to chatty, "chatFreq" to chatFreq, "name" to name, "phrases" to phrases,
@@ -212,7 +221,8 @@ data class PetConfig(
                 weather = get("weather"), battery = get("battery"), batteryLow = get("batteryLow"), waterGoal = get("waterGoal"),
                 hungry = get("hungry"), routine = get("routine"), morning = get("morning"), lunch = get("lunch"), dinner = get("dinner"),
                 night = get("night"), fullscreenHide = get("fullscreenHide"),
-                swingCards = get("swingCards"), musicNotes = get("musicNotes"), musicAmount = get("musicAmount"),
+                swingCards = get("swingCards"), swingPole = get("swingPole"), swingX = get("swingX"), swingRight = get("swingRight"), swingY = get("swingY"),
+                gameSound = get("gameSound"), idleOn = get("idleOn"), idleTop = get("idleTop"), musicNotes = get("musicNotes"), musicAmount = get("musicAmount"),
                 ttPeriods = get("ttPeriods"), ttTimes = get("ttTimes"), ttDays = get("ttDays"), ttRemind = get("ttRemind"), ttBoard = get("ttBoard"),
                 sleepOn = get("sleepOn"), sleepAt = get("sleepAt"), sleepEvery = get("sleepEvery"), sleepUntil = get("sleepUntil"), sleepDays = get("sleepDays"), sleepText = get("sleepText"),
                 chatty = get("chatty"), chatFreq = get("chatFreq"), name = get("name"), phrases = get("phrases"),

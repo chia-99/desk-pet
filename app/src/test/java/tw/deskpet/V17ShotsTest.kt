@@ -132,21 +132,109 @@ class V17ShotsTest {
         }
     }
 
-    @Test fun game() {
+    @Test fun games() {
         if (!on) return
-        PetData.load(rule.activity)
-        PetData.hiScores.clear(); PetData.hiScores += listOf(48, 31, 22)
+        val ctx = rule.activity
+        val d = ctx.resources.displayMetrics.density
         val cfg = PetConfig(species = "penguin", color = 0xFF29B6F6.toInt())
-        val state = mutableStateOf("title")
-        val demo = demoClimb(100f * 852 / 393, 14f)
+        val sw = (393 * d).toInt(); val sh = (852 * d).toInt()
+        fun bg(): Pair<Bitmap, Canvas> {
+            val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawRect(0f, 0f, sw.toFloat(), sh.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, sh.toFloat(), 0xFF8FB3D9.toInt(), 0xFF5A7FA8.toInt(), Shader.TileMode.CLAMP) })
+            // 假的 App 圖示，看得出背景透明
+            val ic = Paint(Paint.ANTI_ALIAS_FLAG)
+            for (i in 0 until 4) for (j in 0 until 5) { ic.color = listOf(0xFFE57373, 0xFF81C784, 0xFF64B5F6, 0xFFFFD54F)[(i + j) % 4].toInt(); c.drawRoundRect(android.graphics.RectF((30 + i * 90) * d, (120 + j * 110) * d, (90 + i * 90) * d, (180 + j * 110) * d), 16 * d, 16 * d, ic) }
+            return bmp to c
+        }
+        fun put(c: Canvas, v: View, x: Int, y: Int, w: Int, h: Int, alpha: Float = 1f) {
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, w, h)
+            c.saveLayerAlpha(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat(), (alpha * 255).toInt())
+            c.translate(x.toFloat(), y.toFloat()); v.draw(c); c.restore()
+        }
+        // 快跑：準備、跑到一半、撞到
+        val rw = (sw * 0.5f).toInt(); val rh = (sh * 0.7f).toInt(); val rx = (sw - rw) / 2; val ry = (sh * 0.12f).toInt()
+        for (ph in RunnerView.Phase.entries) {
+            val (bmp, c) = bg()
+            val v = RunnerView(ctx, d, cfg, null)
+            v.top = listOf(1240, 820, 482)
+            if (ph != RunnerView.Phase.READY) {
+                val g = RunnerGame(11)
+                var t = 0f
+                while (t < 9f) { g.tick(1 / 60f); if (g.over) break; t += 1 / 60f
+                    val danger = { l: Int -> g.things.any { !it.taken && it.kind.blocks && it.lane == l && it.y < 3f && it.y + it.kind.len > -0.2f } }
+                    if (ph == RunnerView.Phase.PLAY && danger(g.lane)) (0 until 3).firstOrNull { !danger(it) && kotlin.math.abs(it - g.lane) == 1 }?.let { g.move(it - g.lane) }
+                }
+                if (ph == RunnerView.Phase.OVER) { while (!g.over) g.tick(1 / 60f); v.result = 0 to 2 }
+                v.game = g; v.t = 0.3f
+            }
+            v.phase = ph
+            put(c, v, rx, ry, rw, rh)
+            save(bmp, "v18_runner_${ph.name.lowercase()}")
+        }
+        // 掛機：戰鬥中、升級面板、收起
+        val (bmp, c) = bg()
+        val g = IdleGame(4)
+        g.load("level=12;exp=300;gold=1240;stage=26;kills=300;ups=8,5,3,1")
+        repeat(40) { g.tick(0.05f) }
+        val iv = IdleView(ctx, d, cfg, null).apply { game = g; t = 0.4f }
+        iv.measure(View.MeasureSpec.makeMeasureSpec(sw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec((100 * d).toInt(), View.MeasureSpec.EXACTLY)); iv.layout(0, 0, sw, (100 * d).toInt())
+        iv.feed(listOf(IdleGame.Event.Hit(71, true, true), IdleGame.Event.Hit(38, false, true), IdleGame.Event.Hit(12, false, false)))
+        iv.age(0.3f)
+        val stripY = sh - (100 * d).toInt() - (24 * d).toInt()
+        put(c, iv, 0, stripY, sw, (100 * d).toInt(), 0.8f)
+        val bw = (IdleButtons.widthDp(false) * d).toInt(); val bh = (IdleButtons.heightDp(false) * d).toInt()
+        iv.buttonsW = bw.toFloat()
+        put(c, IdleButtons(ctx, d), sw - bw - (4 * d).toInt(), stripY + (2 * d).toInt(), bw, bh)
+        save(bmp, "v18_idle")
+        val (bmp2, c2) = bg()
+        val tab = IdleButtons(ctx, d).apply { collapsed = true; level = 12 }
+        put(c2, tab, sw - (54 * d).toInt(), sh - (150 * d).toInt(), (54 * d).toInt(), (38 * d).toInt())
+        iv.banner = "你不在的 2 小時 14 分：打倒 312 隻、金幣 +2480"; iv.bannerT = 5f
+        put(c2, iv, 0, stripY, sw, (100 * d).toInt(), 0.8f)
+        save(bmp2, "v18_idle_back")
+        // 升級面板和遊戲選單（Compose）
         rule.setContent {
-            Box(Modifier.size(393.dp, 852.dp)) {
-                val s = state.value
-                androidx.compose.runtime.key(s) {
-                    GameScreen(cfg, null, mute = false, demo = if (s == "title") null else demo, startPhase = s, frozenTime = 0.2f, overResult = 0 to 4)
+            Box(Modifier.background(Color(0xFF5A7FA8))) {
+                androidx.compose.foundation.layout.Column {
+                    PetTheme(false) { PanelFrame(MenuItem.GAME, host) { GamePanel(host, idleRunning = false) } }
+                    IdleUpgradePanel(g, 0, {}, {})
                 }
             }
         }
-        for (s in listOf("title", "play", "over")) { state.value = s; rule.waitForIdle(); save(grab(), "v17_game_$s") }
+        save(grab(), "v18_menus")
+    }
+
+    @Test fun swingPositions() {
+        if (!on) return
+        val ctx = rule.activity
+        val d = ctx.resources.displayMetrics.density
+        val cfg0 = PetConfig(species = "penguin", color = 0xFF29B6F6.toInt())
+        val (pw, ph) = PetPainter.boxSize(cfg0, d)
+        val sw = (393 * d).toInt(); val sh = (852 * d).toInt()
+        for ((name, cfg) in listOf("top30" to cfg0.copy(swingX = 30), "pole_right" to cfg0.copy(swingPole = true, swingY = 30), "pole_left" to cfg0.copy(swingPole = true, swingRight = false, swingY = 45))) {
+            val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawRect(0f, 0f, sw.toFloat(), sh.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, sh.toFloat(), 0xFF8FB3D9.toInt(), 0xFF5A7FA8.toInt(), Shader.TileMode.CLAMP) })
+            val g = SwingPlace.of(cfg, sw.toFloat(), sh.toFloat(), pw.toFloat(), ph.toFloat(), d)
+            val v = SwingView(ctx, d, g.ropeLen, g.seatW)
+            v.cards = listOf(SwingCard("第3節 數學 302", 610, 1)); v.nowMin = 600
+            val h = g.ropeLen + 10 * d + SwingView.cardsHeight(1) * d
+            var w = maxOf(g.seatW, (SwingView.CARD_W + 12) * d) + 2 * h * 0.14f + 24 * d
+            var x = (g.cx - w / 2).coerceIn(0f, sw - w)
+            if (g.pole > 0) w = sw - x
+            if (g.pole < 0) { w = (x + w).coerceAtLeast(g.cx + g.seatW / 2 + 12 * d); x = 0f }
+            v.pivot = g.cx - x; v.pole = g.pole; v.angle = 5f
+            v.measure(View.MeasureSpec.makeMeasureSpec(w.toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h.toInt(), View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, w.toInt(), h.toInt())
+            c.save(); c.translate(x, g.top); v.draw(c); c.restore()
+            val rad = Math.toRadians(5.0)
+            val sx = g.cx - g.ropeLen * kotlin.math.sin(rad).toFloat(); val sy = g.top + g.ropeLen * kotlin.math.cos(rad).toFloat()
+            c.save(); c.translate(sx - pw / 2, sy - ph * 0.98f)
+            PetPainter.draw(c, cfg, null, Pose.SLEEP, pw.toFloat(), ph.toFloat(), -1, 1f, Deco(swing = 5f))
+            c.restore()
+            save(bmp, "v18_swing_$name")
+        }
     }
 }

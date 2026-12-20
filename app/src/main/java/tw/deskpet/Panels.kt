@@ -38,6 +38,8 @@ interface PanelHost {
     fun cheer()
     fun close()
     fun dragBy(dx: Float, dy: Float)
+    /** 打開小遊戲："runner" 快跑、"idle" 掛機打怪 */
+    fun startGame(id: String) {}
 }
 
 val Orange = Color(0xFFD9622B)
@@ -98,7 +100,7 @@ fun Panel(item: MenuItem, host: PanelHost, waterGoal: Int) = PanelFrame(item, ho
         MenuItem.TORCH -> TorchPanel(host)
         MenuItem.MARQUEE -> MarqueePanel(host)
         MenuItem.TIMETABLE -> TimetablePanel(host)
-        MenuItem.GAME -> Text("🕹️ 從輪盤點小遊戲就會打開", fontSize = 13.sp)
+        MenuItem.GAME -> GamePanel(host)
     }
 }
 
@@ -280,7 +282,7 @@ fun DecidePanel(host: PanelHost) {
             }, modifier = Modifier.fillMaxWidth()) { Text("擲骰子 🎲") }
         }
         else -> Button(onClick = {
-            result = if ((0..1).random() == 0) "正面 🪙" else "反面 🪙"
+            result = if ((0..1).random() == 0) "正面 💰" else "反面 💰"
             host.cheer(); host.say(result)
         }, modifier = Modifier.fillMaxWidth()) { Text("擲硬幣") }
     }
@@ -588,5 +590,69 @@ private fun ColumnScope.CourseEditor(day: Int, period: Int, start: Int?, done: (
         Button(onClick = {
             PetData.setCourse(ctx, day, period, Course(name.trim(), room.trim(), teacher.trim(), color)); done()
         }) { Text("儲存") }
+    }
+}
+
+// ================= 🕹️ 小遊戲選單 =================
+
+@Composable
+fun ColumnScope.GamePanel(host: PanelHost, idleRunning: Boolean = PetConfig.load(PetConfig.prefs(LocalContext.current)).idleOn) {
+    val best = PetData.runnerTop.firstOrNull()
+    val idle = remember { IdleGame(1).also { if (PetData.idleSave.isNotEmpty()) it.load(PetData.idleSave) } }
+    @Composable fun Entry(icon: String, title: String, desc: String, sub: String, button: String, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Cream).clickable(onClick = onClick).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(icon, fontSize = 30.sp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(desc, fontSize = 12.sp, color = Muted)
+                Text(sub, fontSize = 12.sp, color = Orange, fontWeight = FontWeight.Bold)
+            }
+            Text(button, color = Orange, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+    }
+    Entry("🏃", "快跑！三線道", "三條直的跑道，用 ◀ ▶ 換道躲障礙、吃金幣", if (best != null) "最佳 $best m" else "還沒有紀錄", "▶") {
+        host.startGame("runner"); host.close()
+    }
+    Entry(
+        "⚔️", "掛機打怪", "螢幕最下面自動打怪升級，不用一直顧",
+        if (PetData.idleSave.isNotEmpty()) "Lv ${idle.level}　關 ${IdleGame.stageName(idle.stage)}" else "從 Lv 1 開始",
+        if (idleRunning) "顯示" else "▶",
+    ) { host.startGame("idle"); host.close() }
+    Text("玩的時候桌面上的寵物會跑進遊戲裡；兩個遊戲背景都是透明的。", fontSize = 11.sp, color = Muted)
+}
+
+/** 掛機打怪的升級面板（深色底，疊在桌面上才看得清楚） */
+@Composable
+fun IdleUpgradePanel(game: IdleGame, version: Int, onUp: (IdleGame.Stat) -> Unit, onClose: () -> Unit) {
+    val gold = Color(0xFFFFD23F); val cyan = Color(0xFF4DE1FF)
+    Column(
+        Modifier.width(280.dp).padding(6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xF01C1E3C))
+            .border(2.dp, cyan, RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        version.hashCode()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⬆ 升級", color = gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.width(10.dp))
+            Text("💰 ${java.text.NumberFormat.getIntegerInstance().format(game.gold)}", color = gold, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("✕", color = Color.White, fontSize = 18.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = onClose).padding(6.dp))
+        }
+        Text("Lv ${game.level}　攻擊 ${game.atk()}　血量 ${game.maxHp()}", color = Color(0xFFB8BCE0), fontSize = 12.sp)
+        IdleGame.Stat.entries.forEach { st ->
+            val cost = game.cost(st); val ok = game.gold >= cost
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (ok) Color(0x334DE1FF) else Color(0x22FFFFFF))
+                    .clickable(enabled = ok) { onUp(st) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${st.icon} ${st.label} Lv ${game.lv(st)}", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("💰 ${java.text.NumberFormat.getIntegerInstance().format(cost)}", color = if (ok) gold else Color(0xFF8A8FB0), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+        Text("點一項就升級；Boss 打不過會退回上一關繼續練。", color = Color(0xFF9AA0C8), fontSize = 11.sp)
     }
 }

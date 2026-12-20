@@ -77,6 +77,9 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
     /** 吊點在視窗裡的 x（視窗靠到螢幕邊時不在正中間） */
     var pivot = Float.NaN
         set(v) { if (field != v) { field = v; invalidate() } }
+    /** 側邊棍子：1 從右邊伸出來、-1 從左邊、0 從上面吊 */
+    var pole = 0
+        set(v) { if (field != v) { field = v; invalidate() } }
     var cards: List<SwingCard> = emptyList()
         set(v) { if (field != v) { field = v; invalidate() } }
     var nowMin = 0
@@ -87,6 +90,8 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
     private val seatDark = Paint().apply { color = 0xFF6D4C41.toInt() }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hook = Paint().apply { color = 0xFF5D4037.toInt() }
+    private val poleLight = Paint().apply { color = 0xFF8A6A52.toInt() }
+    private val bracket = Paint().apply { color = 0xFF4A3428.toInt() }
     private val string = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E8A7E.toInt(); strokeWidth = 1.2f * density }
     private val cardBg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val cardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density }
@@ -106,7 +111,18 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
     override fun onDraw(c: Canvas) {
         val cx = if (pivot.isNaN()) width / 2f else pivot
         val rw = 2.2f * density
-        c.drawRect(cx - seatW / 2 - rw * 1.5f, 0f, cx + seatW / 2 + rw * 1.5f, 3 * density, hook)
+        if (pole == 0) c.drawRect(cx - seatW / 2 - rw * 1.5f, 0f, cx + seatW / 2 + rw * 1.5f, 3 * density, hook)
+        else {
+            // 從螢幕邊緣伸出來的木棍：牆上一塊固定板，棍子比鞦韆再長一點
+            val d = density
+            val tip = if (pole > 0) cx - seatW / 2 - 10 * d else cx + seatW / 2 + 10 * d
+            val edge = if (pole > 0) width.toFloat() else 0f
+            val l = minOf(tip, edge); val r = maxOf(tip, edge)
+            c.drawRoundRect(l, 0f, r, 7 * d, 3 * d, 3 * d, hook)
+            c.drawRect(l + 2 * d, 1.2f * d, r - 2 * d, 3 * d, poleLight)
+            val bw = 6 * d
+            if (pole > 0) c.drawRect(width - bw, 0f, width.toFloat(), 16 * d, bracket) else c.drawRect(0f, 0f, bw, 16 * d, bracket)
+        }
         c.save()
         c.rotate(angle, cx, 0f)
         val sh = 6 * density
@@ -159,5 +175,25 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
             fromL = ccx - cw * 0.3f; fromR = ccx + cw * 0.3f
             y = top + ch
         }
+    }
+}
+
+/** 鞦韆放在哪：吊點 x、吊點的 y（從上面吊就是 0）、繩長、木板寬、棍子方向（0 從上面吊、1 右、-1 左） */
+data class SwingGeo(val cx: Float, val top: Float, val ropeLen: Float, val seatW: Float, val pole: Int)
+
+object SwingPlace {
+    /** 依設定算出鞦韆的位置（不依賴 Android，方便測試） */
+    fun of(cfg: PetConfig, sw: Float, sh: Float, petW: Float, petH: Float, density: Float): SwingGeo {
+        val seatW = petW * 0.95f
+        val ropeLen = petH + 28 * density
+        val margin = seatW / 2 + 22 * density
+        if (!cfg.swingPole) {
+            val cx = margin + (sw - 2 * margin).coerceAtLeast(0f) * (cfg.swingX.coerceIn(0, 100) / 100f)
+            return SwingGeo(cx, 0f, ropeLen, seatW, 0)
+        }
+        val poleLen = seatW + 46 * density
+        val cx = if (cfg.swingRight) sw - poleLen + seatW / 2 + 10 * density else poleLen - seatW / 2 - 10 * density
+        val top = (sh * cfg.swingY.coerceIn(0, 90) / 100f).coerceIn(0f, (sh - ropeLen - 60 * density).coerceAtLeast(0f))
+        return SwingGeo(cx, top, ropeLen, seatW, if (cfg.swingRight) 1 else -1)
     }
 }

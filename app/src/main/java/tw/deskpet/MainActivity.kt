@@ -131,7 +131,7 @@ enum class Page(val icon: String, val title: String, val desc: String) {
     LOOK("🎨", "外觀", "角色、顏色、大小、配件、泡泡樣式"),
     BEHAVE("🦀", "行為", "速度、活潑度、重力、睡覺、爬牆"),
     GESTURE("👆", "互動與手勢", "單擊／雙擊／長按、待機模式"),
-    MENU("🎡", "功能輪盤", "選單區、項目與順序、決定清單、手電筒"),
+    MENU("🎡", "功能輪盤", "選單區、項目與順序、決定清單、小遊戲"),
     KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、動畫、點擊穿透"),
     NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
     AUTO("🌦️", "自動反應", "睡眠提醒、課表、音樂、電量、天氣、早晚作息"),
@@ -566,6 +566,15 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boo
         IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
         DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
         SwitchRow("鞦韆", cfg.swing, "休眠時（雙擊、長按或自動待機）自己跳上右上角的鞦韆坐著；拖著寵物時也可以放上去。叫醒後跳下來") { update(cfg.copy(swing = it)) }
+        if (cfg.swing) {
+            Choice("鞦韆掛法", listOf(false to "從上面吊", true to "側邊棍子"), cfg.swingPole) { update(cfg.copy(swingPole = it)) }
+            if (!cfg.swingPole) IntSlider("左右位置", cfg.swingX, 0..100, step = 5, show = { when (it) { 0 -> "最左"; 100 -> "最右"; else -> "$it%" } }) { update(cfg.copy(swingX = it)) }
+            else {
+                Choice("棍子靠哪邊", listOf(false to "左邊", true to "右邊"), cfg.swingRight) { update(cfg.copy(swingRight = it)) }
+                IntSlider("高度", cfg.swingY, 5..70, "%", step = 5) { update(cfg.copy(swingY = it)) }
+            }
+            Hint("調整時鞦韆會掛出來 3 秒給你看位置（要先放出寵物）。")
+        }
         if (cfg.swing) SwitchRow("鞦韆下掛提醒卡", cfg.swingCards, "坐在鞦韆上時，下面掛今天接下來的提醒和下一節課（最多 3 張），快到時間會變橘色晃動") { update(cfg.copy(swingCards = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
@@ -611,6 +620,11 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開太久提醒", cfg.torchRemind, "每 5 分鐘問一次「還要照嗎？」") { update(cfg.copy(torchRemind = it)) }
     }
     Group("💧 喝水") { IntSlider("每日目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) } }
+    Group("🕹️ 小遊戲") {
+        SwitchRow("遊戲音效", cfg.gameSound) { update(cfg.copy(gameSound = it)) }
+        Choice("掛機戰鬥列位置", listOf(false to "最下面", true to "最上面"), cfg.idleTop) { update(cfg.copy(idleTop = it)) }
+        Hint("戰鬥列點不到，手指會穿過去點到底下的 App；按右邊的 ⬆ 升級、▾ 收起、✕ 結束。")
+    }
 }
 
 @Composable
