@@ -57,10 +57,14 @@ class KeyboardWatcher : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val poll = object : Runnable {
-        override fun run() { check(); handler.postDelayed(this, 400) }
+        // 視窗變化時會馬上檢查；這裡只是保險，一秒看一次就好
+        override fun run() { check(); handler.postDelayed(this, 1000) }
     }
 
     override fun onServiceConnected() { self = this; handler.post(poll) }
+
+    /** 視窗 id → 是不是系統介面（狀態列） */
+    private val sysUi = HashMap<Int, Boolean>()
 
     /** 鍵盤視窗的 id，用來認出「鍵盤本身在動」的事件 */
     @Volatile private var imeWindowId = -1
@@ -91,13 +95,15 @@ class KeyboardWatcher : AccessibilityService() {
                     AccessibilityWindowInfo.TYPE_SYSTEM -> {
                         // 狀態列：系統介面、貼在最上面、很矮
                         if (r.top <= 0 && r.height() in 1 until screenH / 8) {
-                            val root = w.root
-                            if (root?.packageName == "com.android.systemui") statusBar = true
+                            // 讀視窗內容比較花時間：同一個視窗記住答案
+                            val sys = sysUi.getOrPut(w.id) { w.root?.packageName == "com.android.systemui" }
+                            if (sys) statusBar = true
                         }
                     }
                 }
             }
         }
+        if (sysUi.size > 64) sysUi.clear()
         keyboardTop = top
         imeWindowId = ime
         fullscreen = appWindow && !statusBar

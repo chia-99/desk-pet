@@ -396,4 +396,31 @@ class LogicTest {
         repeat(60) { c.tick(1 / 60f, 1080f, 2000f, dragP) }
         assertEquals(PetState.STANDBY, c.state); assertTrue(!c.onSwing)
     }
+
+    @Test fun pacingSavesPowerWhenResting() {
+        val S = PetState.entries
+        // 站著、睡覺、待機：每秒約 10 次
+        assertEquals(Pacing.REST_MS, Pacing.delayMs(listOf(PetState.IDLE, PetState.SLEEP), false, false, false))
+        assertEquals(Pacing.REST_MS, Pacing.delayMs(listOf(PetState.STANDBY), false, false, false))
+        // 坐鞦韆要擺：每秒約 30 次
+        assertEquals(Pacing.SWING_MS, Pacing.delayMs(listOf(PetState.STANDBY), true, false, false))
+        // 有一隻在動、或輪盤開著：全速
+        assertEquals(0L, Pacing.delayMs(listOf(PetState.STANDBY, PetState.WALK), true, false, false))
+        assertEquals(0L, Pacing.delayMs(listOf(PetState.STANDBY), false, true, false))
+        for (st in listOf(PetState.WALK, PetState.FALLING, PetState.DRAGGED, PetState.HAPPY, PetState.LEAP, PetState.TYPING, PetState.CLIMB))
+            assertEquals(st.name, 0L, Pacing.delayMs(listOf(st), false, false, false))
+        // 全螢幕藏起來：半秒看一次就好
+        assertEquals(Pacing.HIDDEN_MS, Pacing.delayMs(S, false, true, true))
+    }
+
+    @Test fun staticPosesDoNotNeedRedraw() {
+        val cfg = PetConfig()
+        assertTrue(!PetPainter.animated(cfg, null, Pose.IDLE_A, Deco()))
+        assertTrue(!PetPainter.animated(cfg, null, Pose.SLEEP, Deco(swing = 5f)))
+        assertTrue(!PetPainter.animated(cfg, null, Pose.IDLE_A, Deco(torch = true, torchT = 99f)))   // 開燈動畫播完
+        assertTrue(PetPainter.animated(cfg, null, Pose.HAPPY, Deco(torch = true, torchT = 0.5f)))
+        assertTrue(PetPainter.animated(cfg, null, Pose.DIZZY, Deco()))
+        assertTrue(PetPainter.animated(cfg, null, Pose.DANGLE_A, Deco(shake = true)))
+        assertEquals(Deco(swirl = Float.NaN), Deco())   // NaN 欄位也算一樣，才不會每幀重畫
+    }
 }
