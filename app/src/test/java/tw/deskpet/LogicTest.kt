@@ -275,6 +275,58 @@ class LogicTest {
         assertTrue(b.chute)
     }
 
+    private val dragP = PetBrain.Params(200f, 0.5f, gravity = true, sleepy = false, chatty = false, chute = true)
+
+    @Test fun shakingMakesDizzy() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 1000f }
+        b.startDrag()
+        var shook = false
+        for (f in 0 until 60) {                  // 1 秒內左右甩：每 0.1 秒換方向
+            b.dragTo(500f + (if ((f / 6) % 2 == 0) 1 else -1) * (f % 6) * 30f, 1000f)
+            b.tick(1 / 60f, 1080f, 2000f, dragP)
+            if (b.shaking) shook = true
+        }
+        assertTrue(shook)
+        b.release(0f, 0f)
+        var t = 0f
+        while (b.state == PetState.FALLING && t < 10f) { b.tick(1 / 60f, 1080f, 2000f, dragP); t += 1 / 60f; assertTrue(!b.chute) }   // 甩暈了不開傘
+        assertEquals(PetState.DIZZY, b.state)
+    }
+
+    @Test fun circlingSpinsAndMakesDizzy() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 1000f }
+        b.startDrag()
+        var spun = false
+        for (f in 0 until 120) {                 // 每秒繞一圈
+            val a = f / 60f * 2 * Math.PI
+            b.dragTo(500f + 150f * kotlin.math.cos(a).toFloat(), 1000f + 150f * kotlin.math.sin(a).toFloat())
+            b.tick(1 / 60f, 1080f, 2000f, dragP)
+            if (!b.swirl.isNaN()) spun = true
+        }
+        assertTrue(spun)
+        assertTrue(kotlin.math.abs(b.tilt) > 180f)          // 身體跟著轉
+        b.release(0f, 0f)
+        repeat(60 * 10) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertTrue(b.state == PetState.DIZZY || b.state == PetState.IDLE)
+        // 慢慢拖不會暈
+        val c = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 1900f }
+        c.startDrag()
+        for (f in 0 until 60) { c.dragTo(500f + f * 2f, 1900f); c.tick(1 / 60f, 1080f, 2000f, dragP); assertTrue(!c.shaking && c.swirl.isNaN()) }
+    }
+
+    @Test fun swingPerchAndWake() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 900f; y = 60f }
+        b.startDrag(); b.perch(900f, 60f)
+        assertEquals(PetState.STANDBY, b.state); assertTrue(b.onSwing)
+        repeat(60 * 5) { b.swingTo(905f, 61f); b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertEquals(905f, b.x, 0.01f); assertEquals(61f, b.y, 0.01f)   // 不會掉下去
+        b.poke(); assertEquals(PetState.STANDBY, b.state)
+        b.wake()
+        assertTrue(!b.onSwing)
+        repeat(60 * 15) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertTrue(b.y > 1900f)                                         // 叫醒後跳下來
+    }
+
     @Test fun newMenuItemsAppearForOldUsers() {
         val old = PetConfig(menu = "calc,water", menuKnown = PetConfig.LEGACY_MENU)
         assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE), old.menuItems())

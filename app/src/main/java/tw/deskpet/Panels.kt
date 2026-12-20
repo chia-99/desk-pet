@@ -165,7 +165,7 @@ fun ColumnScope.RemindPanel(host: PanelHost) {
                 t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             } else System.currentTimeMillis() + mins * 60_000L
             PetData.addReminder(ctx, Reminder(System.currentTimeMillis(), text.trim(), at, repeat, mins))
-            host.say("好，我會記得提醒你 👌")
+            host.cheer()
             text = ""
         },
         enabled = text.isNotBlank(), modifier = Modifier.align(Alignment.End),
@@ -205,7 +205,7 @@ fun CalcPanel(host: PanelHost) {
                         when (k) {
                             "C" -> { expr = ""; shown = "0" }
                             "⌫" -> { expr = expr.dropLast(1); shown = Calc.eval(expr)?.let(Calc::format) ?: shown }
-                            "📋" -> { clip.setText(AnnotatedString(shown.replace(",", ""))); host.say("複製好了 📋") }
+                            "📋" -> { clip.setText(AnnotatedString(shown.replace(",", ""))) }
                             "=" -> Calc.eval(expr)?.let { v ->
                                 shown = Calc.format(v); host.say("${Calc.format(v)}！"); host.cheer()
                             } ?: host.say("咦？算式怪怪的")
@@ -228,7 +228,7 @@ fun NotePanel(host: PanelHost) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(text, { text = it }, placeholder = { Text("記一句話…") }, singleLine = true, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(6.dp))
-        Button(onClick = { PetData.addNote(ctx, text.trim()); host.say("我幫你拿著 📝"); text = "" }, enabled = text.isNotBlank()) { Text("貼") }
+        Button(onClick = { PetData.addNote(ctx, text.trim()); host.cheer(); text = "" }, enabled = text.isNotBlank()) { Text("貼") }
     }
     Text("選一張讓牠拿著，點寵物就會唸出來。", fontSize = 11.sp, color = Muted)
     Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
@@ -242,7 +242,7 @@ fun NotePanel(host: PanelHost) {
             ) {
                 Text(if (pinned) "📌" else "　", fontSize = 13.sp)
                 Text(n.text, Modifier.weight(1f).padding(start = 4.dp), fontSize = 13.sp, color = Color.Black)
-                TextButton(onClick = { PetData.removeNote(ctx, n); host.say("撕掉了！") }, contentPadding = PaddingValues(4.dp)) { Text("撕掉", fontSize = 12.sp) }
+                TextButton(onClick = { PetData.removeNote(ctx, n) }, contentPadding = PaddingValues(4.dp)) { Text("撕掉", fontSize = 12.sp) }
             }
         }
     }
@@ -366,7 +366,7 @@ fun FeedPanel(host: PanelHost) {
     Accessory.entries.forEach { a ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) MaterialTheme.colorScheme.onSurface else Muted.copy(alpha = 0.5f))
-            if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it); if (it) host.say("好看嗎？✨") })
+            if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it); if (it) host.cheer() })
             else Text("🔒 ${a.need}", color = Muted, fontSize = 12.sp)
         }
     }

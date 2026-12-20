@@ -106,7 +106,7 @@ class PanelShotsTest {
     @Test fun decoSheet() {
         if (System.getProperty("shots") == null) return
         val cfg = PetConfig()
-        data class Cell(val name: String, val pose: Pose = Pose.IDLE_A, val d: Deco = Deco(), val facing: Int = -1, val t: Float = 0f)
+        data class Cell(val name: String, val pose: Pose = Pose.IDLE_A, val d: Deco = Deco(), val facing: Int = -1, val t: Float = 0f, val sp: String = "crab")
         val cells = listOf(
             Cell("原本"), Cell("圍巾", d = Deco(scarf = true)), Cell("派對帽", d = Deco(hat = "party")),
             Cell("墨鏡", d = Deco(glasses = true)), Cell("皇冠", d = Deco(hat = "crown", glasses = true)),
@@ -124,6 +124,21 @@ class PanelShotsTest {
             Cell("開燈 閃", Pose.HAPPY, Deco(torch = true, torchT = 0.54f)), Cell("開燈 亮！", Pose.HAPPY, Deco(torch = true, torchT = 1.1f)),
             Cell("開燈 光芒", Pose.HAPPY, Deco(torch = true, torchT = 1.35f)), Cell("照著", Pose.IDLE_A, Deco(torch = true, torchT = 5f)),
             Cell("落地收傘", Pose.PARA_LAND), Cell("傘＋派對帽", Pose.PARA, Deco(hat = "party", board = "買牛奶")),
+            Cell("甩甩", Pose.DANGLE_A, Deco(tilt = -30f, shake = true)), Cell("繞圈", Pose.DANGLE_B, Deco(tilt = 120f, swirl = 210f)),
+            Cell("鞦韆", Pose.SLEEP, Deco(swing = 7f)),
+        ) + listOf(
+            Cell("企鵝", sp = "penguin"), Cell("眨眼", Pose.IDLE_B, sp = "penguin"), Cell("走路", Pose.WALK_A, sp = "penguin"),
+            Cell("走路", Pose.WALK_B, sp = "penguin"), Cell("睡覺", Pose.SLEEP, sp = "penguin"), Cell("開心", Pose.HAPPY, sp = "penguin"),
+            Cell("打字", Pose.TYPE_A, sp = "penguin"), Cell("思考", Pose.THINK, Deco(thought = 3), sp = "penguin"), Cell("拎起來", Pose.DANGLE_A, sp = "penguin"),
+            Cell("甩甩", Pose.DANGLE_B, Deco(tilt = 30f, shake = true), sp = "penguin"), Cell("繞圈", Pose.DANGLE_A, Deco(tilt = 200f, swirl = 300f), sp = "penguin"), Cell("頭暈", Pose.DIZZY, t = 0.3f, sp = "penguin"),
+            Cell("爬牆", Pose.CLIMB_A, facing = 1, sp = "penguin"), Cell("揮翅膀", Pose.CLIMB_WAVE, facing = 1, sp = "penguin"), Cell("降落傘", Pose.PARA, Deco(tilt = -10f), sp = "penguin"),
+            Cell("落地", Pose.PARA_LAND, sp = "penguin"), Cell("手電筒", Pose.HAPPY, Deco(torch = true), sp = "penguin"), Cell("派對帽＋墨鏡", d = Deco(hat = "party", glasses = true), sp = "penguin"),
+            Cell("皇冠", d = Deco(hat = "crown"), sp = "penguin"), Cell("下雨", d = Deco(umbrella = true), sp = "penguin"), Cell("鞦韆", Pose.SLEEP, Deco(swing = -7f), sp = "penguin"),
+        ) + listOf(
+            Cell("雪人", sp = "snowman"), Cell("走路", Pose.WALK_A, sp = "snowman"), Cell("開心", Pose.HAPPY, sp = "snowman"),
+            Cell("打字", Pose.TYPE_A, sp = "snowman"), Cell("甩甩", Pose.DANGLE_B, Deco(tilt = 30f, shake = true), sp = "snowman"), Cell("頭暈", Pose.DIZZY, t = 0.3f, sp = "snowman"),
+            Cell("爬牆", Pose.CLIMB_LOOK, facing = 1, sp = "snowman"), Cell("降落傘", Pose.PARA, Deco(tilt = 8f), sp = "snowman"), Cell("手電筒", Pose.HAPPY, Deco(torch = true), sp = "snowman"),
+            Cell("派對帽＋墨鏡", d = Deco(hat = "party", glasses = true), sp = "snowman"), Cell("睡覺", Pose.SLEEP, sp = "snowman"), Cell("鞦韆", Pose.SLEEP, Deco(swing = 7f), sp = "snowman"),
         )
         val px = 10f
         val cw = (PetPainter.GW + 2) * px; val ch = (PetPainter.GH + 4) * px
@@ -137,7 +152,7 @@ class PanelShotsTest {
             val x = (i % cols) * cw; val y = (i / cols) * ch
             c.save(); c.translate(x + px, y + px)
             c.drawRect(0f, 0f, PetPainter.GW * px, PetPainter.GH * px, frame)
-            PetPainter.draw(c, cfg, null, cell.pose, PetPainter.GW * px, PetPainter.GH * px, cell.facing, cell.t, cell.d)
+            PetPainter.draw(c, cfg.copy(species = cell.sp, color = when (cell.sp) { "penguin" -> 0xFF29B6F6.toInt(); "snowman" -> 0xFFE53935.toInt(); else -> cfg.color }), null, cell.pose, PetPainter.GW * px, PetPainter.GH * px, cell.facing, cell.t, cell.d)
             c.restore()
             c.drawText(cell.name, x + cw / 2, y + ch - px * 0.8f, label)
         }

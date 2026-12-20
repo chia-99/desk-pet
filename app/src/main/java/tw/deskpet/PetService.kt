@@ -39,6 +39,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.random.Random
 
 /** 前景服務：把寵物放在其他 App 上層，跑動畫、行為和各種小功能 */
@@ -152,7 +153,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         main.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(this)
         runCatching { unregisterReceiver(receiver) }
-        closeWheel(); closePanel(); hideZone()
+        closeWheel(); closePanel(); hideZone(); hideSwing()
         if (Torch.on.value) Torch.set(this, false)
         pets.forEach { it.remove() }
         pets.clear()
@@ -289,6 +290,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val fs = ((cfg.fullscreenHide && KeyboardWatcher.fullscreen) || MarqueeActivity.showing) && wheel == null && panel == null
         if (fs != hiddenForFullscreen) {
             hiddenForFullscreen = fs
+            swingView?.visibility = if (fs) View.GONE else View.VISIBLE
             pets.forEachIndexed { i, pet ->
                 pet.setShown(!fs)
                 if (!fs && pet.brain.state != PetState.STANDBY) {
@@ -299,6 +301,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (!fs) {
             val d = deco()
             val kb = if (cfg.typingDodge && wheel == null) KeyboardWatcher.keyboardTop else -1
+            swingTick(pets.firstOrNull()?.clock ?: 0f)
             pets.forEachIndexed { i, pet -> pet.update(dt, sw, floor, p, d, kb, i) }
             torchTick()
         }
@@ -385,11 +388,19 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         fun standby() { brain.standby(); bubble.visibility = View.GONE; applyConfig() }
 
+        /** 坐上鞦韆：待機、半透明，等手指放開後再把自己拉到鞦韆前面 */
+        fun perch() {
+            brain.perch(brain.x, brain.y)
+            bubble.visibility = View.GONE
+            applyConfig()
+            main.post { bringToFront() }
+        }
+
         /** 從待機中叫出來 */
         fun wakeUp() {
             val (sw, _) = screenSize()
             when (brain.state) {
-                PetState.STANDBY -> { brain.wake(); applyConfig(); say("我醒啦！") }
+                PetState.STANDBY -> { brain.wake(); applyConfig() }
                 else -> Unit
             }
             touched()
@@ -463,12 +474,12 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             brain.tick(dt, sw, floor, p)
             updatePass()
             val holding = this === torchHolder && Torch.on.value
-            deco = d.copy(thought = brain.thoughtDots(), tilt = brain.tilt, torch = holding, torchT = if (holding) clock - torchAt else 99f)
-            when (brain.chuteSay) {
-                1 -> say("噗！開傘～", 1.5f)
-                2 -> say("安全降落！", 1.5f)
-            }
-            brain.chuteSay = 0
+            deco = d.copy(
+                thought = brain.thoughtDots(), tilt = brain.tilt, torch = holding, torchT = if (holding) clock - torchAt else 99f,
+                shake = brain.shaking, swirl = brain.swirl,
+                swing = if (brain.onSwing) swingView?.angle ?: 0f else Float.NaN,
+            )
+            brain.chuteSay = 0   // 開傘、降落用動畫表示，不說話
             if (brain.talkRequest) {
                 brain.talkRequest = false
                 if (brain.state != PetState.STANDBY) chatter()?.let { say(it) }
@@ -554,14 +565,86 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         return hypot(px - cx, py - cy) < zoneR + pet.brain.w * 0.25f
     }
 
-    private fun onDragStart(pet: Pet) { if (cfg.menuItems().isNotEmpty()) showZone() }
+    // ================= 鞦韆（拖曳時出現在右上角） =================
+    private var swingView: SwingView? = null
+    private var swingLp: WindowManager.LayoutParams? = null
+    /** 坐在鞦韆上的那隻 */
+    private var swingPet: Pet? = null
+
+    /** 鞦韆的位置：吊點（螢幕頂端）x、繩長、木板寬 */
+    private fun swingGeom(pet: Pet): Triple<Float, Float, Float> {
+        val (sw, _) = screenSize()
+        val seatW = pet.brain.w * 0.95f
+        val ropeLen = pet.brain.h + 28 * density
+        val cx = sw - seatW / 2 - 22 * density
+        return Triple(cx, ropeLen, seatW)
+    }
+
+    private fun showSwing(pet: Pet) {
+        if (swingView != null) return
+        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val v = SwingView(this, density, ropeLen, seatW)
+        val w = (seatW + 2 * ropeLen * 0.2f + 24 * density).toInt()
+        val lp = overlayParams(touchable = false).apply {
+            width = w; height = (ropeLen + 10 * density).toInt()
+            x = (cx - w / 2f).toInt(); y = 0
+        }
+        wm.addView(v, lp)
+        swingView = v; swingLp = lp
+        v.visibility = if (hiddenForFullscreen) View.GONE else View.VISIBLE
+    }
+
+    private fun hideSwing() { swingView?.let { runCatching { wm.removeView(it) } }; swingView = null; swingLp = null }
+
+    /** 拖著的寵物有沒有對到鞦韆的木板 */
+    private fun onSwingSeat(pet: Pet): Boolean {
+        if (swingView == null) return false
+        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val b = pet.brain
+        val px = b.x + b.w / 2; val bottom = b.y + b.h
+        return abs(px - cx) < seatW * 0.6f && abs(bottom - ropeLen) < b.h * 0.6f
+    }
+
+    /** 每幀：鞦韆輕輕擺，坐在上面的寵物跟著擺 */
+    private fun swingTick(clock: Float) {
+        val pet = swingPet ?: return
+        if (pet !in pets || !pet.brain.onSwing) {   // 被叫醒了：鞦韆收起來
+            swingPet = null; pet.deco = pet.deco.copy(swing = Float.NaN); hideSwing(); return
+        }
+        val v = swingView ?: return
+        val a = sin(clock * 1.7f) * 7f
+        v.angle = a
+        val (cx, ropeLen, _) = swingGeom(pet)
+        val rad = Math.toRadians(a.toDouble())
+        val sx = cx - ropeLen * sin(rad).toFloat()
+        val sy = ropeLen * kotlin.math.cos(rad).toFloat()
+        val b = pet.brain
+        b.swingTo(sx - b.w / 2, sy - b.h * 0.98f)
+    }
+
+    private fun onDragStart(pet: Pet) {
+        if (cfg.menuItems().isNotEmpty()) showZone()
+        if (cfg.swing && swingPet == null) showSwing(pet)
+    }
     /** 拖著碰到圓圈：輪盤立刻展開，手指不放開滑過去選 */
     private fun onDragMove(pet: Pet) {
         val hot = inZone(pet)
         zone?.hot = hot
-        if (hot && zone != null && wheel == null) { hideZone(); openWheel(pet, live = true) }
+        if (hot && zone != null && wheel == null) { hideZone(); hideSwing(); openWheel(pet, live = true); return }
+        if (swingPet == null) swingView?.hot = onSwingSeat(pet)
     }
-    private fun onDragEnd(pet: Pet) = hideZone()
+    /** 放手：放在鞦韆上就坐上去休息，回傳 true */
+    private fun onDragEnd(pet: Pet): Boolean {
+        hideZone()
+        val sit = swingPet == null && onSwingSeat(pet)
+        if (sit) {
+            swingView?.hot = false
+            swingPet = pet
+            pet.perch()
+            swingTick(pet.clock)
+        } else if (swingPet == null) hideSwing()
+        return sit
+    }
 
     // ================= 功能輪盤 =================
     private var wheel: View? = null
@@ -628,7 +711,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         wm.addView(v, lp)
         wheel = v; wheelOwner = owner; wheelPet = pet
         if (!live) pet.bringToFront()   // 手指還按著時不能重新加視窗，不然會斷掉
-        pet.say(if (live) "滑到想要的功能再放開" else "要做什麼呢？", 3f)
     }
 
     private fun closeWheel() {
@@ -762,8 +844,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                     removeCallbacks(longPress)
                     tracker?.addMovement(e)
                     pet.touched()
-                    if (dragging) {
-                        onDragEnd(pet)
+                    if (dragging && !onDragEnd(pet)) {
                         tracker?.computeCurrentVelocity(1000)
                         b.release(tracker?.xVelocity ?: 0f, tracker?.yVelocity ?: 0f, density)
                     } else if (e.actionMasked == MotionEvent.ACTION_UP && !longFired &&
@@ -804,7 +885,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (!Torch.set(this, on, cfg.torchLevel)) { pet?.say(if (on) "這支手機好像沒有閃光燈耶 😢" else "關不掉…"); return }
         if (pet != null) {
             if (on) beginTorch(pet) else { pet.brain.unhold(); torchPet = null }
-            pet.say(if (on) "我來照路！🔦" else "關燈囉 💡")
         }
         torchAsked = System.currentTimeMillis()
     }

@@ -332,16 +332,21 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     Preview(cfg, custom)
     Group("角色") {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(!cfg.useCustomImage, { update(cfg.copy(useCustomImage = false)) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("像素螃蟹") }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "crab", { update(cfg.copy(useCustomImage = false, species = "crab")) }, SegmentedButtonDefaults.itemShape(0, 4)) { Text("🦀 螃蟹", maxLines = 1) }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "penguin", { update(cfg.copy(useCustomImage = false, species = "penguin")) }, SegmentedButtonDefaults.itemShape(1, 4)) { Text("🐧 企鵝", maxLines = 1) }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "snowman", { update(cfg.copy(useCustomImage = false, species = "snowman")) }, SegmentedButtonDefaults.itemShape(2, 4)) { Text("⛄ 雪人", maxLines = 1) }
             SegmentedButton(cfg.useCustomImage, {
                 if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
-            }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("自訂圖片") }
+            }, SegmentedButtonDefaults.itemShape(3, 4)) { Text("🖼 自訂", maxLines = 1) }
         }
         if (cfg.useCustomImage) {
             OutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
             Hint("建議用去背的 PNG，角色面朝左。寵物會自動彈跳、擠壓、翻面。")
         } else {
-            Label("顏色")
+            val penguin = cfg.species == "penguin" || cfg.species == "snowman"   // 企鵝、雪人：顏色＝圍巾
+            if (penguin) SwitchRow("戴圍巾", cfg.scarfOn) { update(cfg.copy(scarfOn = it)) }
+            if (!penguin || cfg.scarfOn) {
+            Label(if (penguin) "圍巾顏色" else "顏色")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(PetConfig.COLORS) { c ->
                     Box(
@@ -354,6 +359,7 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
             val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(cfg.color, it) }
             Label("色相微調")
             Slider(hsv[0], { h -> update(cfg.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(h, max(hsv[1], 0.5f), max(hsv[2], 0.6f))))) }, valueRange = 0f..360f)
+            }
         }
     }
     Group("大小與數量") {
@@ -412,6 +418,7 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
         DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
         SwitchRow("待機時點擊穿透", cfg.standbyPass, "點牠會點到底下的 App；要從通知列的「叫醒」喚醒") { update(cfg.copy(standbyPass = it)) }
+        SwitchRow("鞦韆", cfg.swing, "拖著寵物時右上角會掛出一個鞦韆，放上去就坐著休息（待機），叫醒後再跳下來") { update(cfg.copy(swing = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
 }
@@ -569,7 +576,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
     }
     Group("關於") {
-        Text("桌寵 v1.3.1")
+        Text("桌寵 v1.4")
     }
 }
 

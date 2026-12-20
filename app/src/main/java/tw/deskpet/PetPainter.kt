@@ -28,6 +28,9 @@ data class Deco(
     val tilt: Float = 0f,            // 擺盪／旋轉角度（度）
     val torch: Boolean = false,      // 舉著手電筒
     val torchT: Float = 99f,         // 手電筒打開幾秒了（播開燈動畫）
+    val shake: Boolean = false,      // 被抓著用力甩：兩邊畫速度線
+    val swirl: Float = Float.NaN,    // 被抓著繞圈：轉圈軌跡的角度（度）
+    val swing: Float = Float.NaN,    // 坐在鞦韆上：跟著鞦韆擺的角度（度），以腳底為支點
 )
 
 /** 畫出寵物：內建螃蟹或使用者自己的圖片，懸浮視窗和設定頁預覽共用 */
@@ -70,6 +73,7 @@ object PetPainter {
     private val SCARF = listOf("UUUUUUUUUU", "........UU", ".........U")
     private val UMBRELLA = listOf("...VVV...", ".VVVVVVV.", "VVVVVVVVV", "....H....")
     private val FAN = listOf(".FFF.", "FFFFF", "..H..")
+    private val P_SCARF = listOf("UUUUUUUUUU", ".......UU.", ".......UU.")
     /** 降落傘：扁扁的傘面＋兩條傘繩接到舉高的鉗子 */
     private val CHUTE = listOf(
         "...OORRWWRROO...",
@@ -124,27 +128,35 @@ object PetPainter {
             val px = min(w / GW, h / GH)
             val left = (w - px * GW) / 2
             val top = h - px * GH
-            val body = if (deco.thirsty) thirstyColor(cfg.color) else cfg.color
+            val sp = cfg.species
+            // 雪人：身體顏色＝圍巾顏色；不戴圍巾就是白的
+            val base = if (sp == "snowman" && !cfg.scarfOn) 0xFFFAFCFF.toInt() else cfg.color
+            val body = if (deco.thirsty) thirstyColor(base) else base
             if (pose.onWall) {
-                drawOnWall(canvas, pose, w, top, px, body, facing)
+                drawOnWall(canvas, pose, w, top, px, body, facing, sp)
                 return
             }
             canvas.save()
             // 拎著時以頭頂為支點擺盪；甩出去時繞身體中心轉
-            if (deco.tilt != 0f) {
+            // 企鵝走路左右搖擺
+            val waddle = if (sp == "penguin" || sp == "snowman") when (pose) { Pose.WALK_A -> -7f; Pose.WALK_B -> 7f; else -> 0f } else 0f
+            val tiltAll = deco.tilt + waddle + (if (deco.swing.isNaN()) 0f else deco.swing)
+            if (tiltAll != 0f) {
                 // 轉的時候稍微縮小，不要被視窗邊緣切掉
                 // 撐傘時以傘面為支點，整隻吊在傘下擺
-                val pvy0 = when { pose == Pose.PARA -> 1f; abs(deco.tilt) > 40f -> 9.5f; else -> 5f }
+                val pvy0 = when { pose == Pose.PARA -> 1f; abs(tiltAll) > 40f -> 9.5f; waddle != 0f || !deco.swing.isNaN() -> 14.8f; else -> 5f }
                 val pvx = left + 10 * px; val pvy = top + pvy0 * px
-                val a = Math.toRadians(deco.tilt.toDouble())
+                val a = Math.toRadians(tiltAll.toDouble())
                 val sc = 1f / (abs(kotlin.math.cos(a)) + abs(sin(a)) * 0.75).toFloat().coerceAtLeast(1f)
-                canvas.rotate(deco.tilt, pvx, pvy)
+                canvas.rotate(tiltAll, pvx, pvy)
                 canvas.scale(sc, sc, pvx, pvy)
             }
-            CrabSprite.draw(canvas, pose, left + 2 * px, top + HEADROOM * px, px, body, facing)
-            drawAccessories(canvas, pose, deco, left, top, px, facing)
+            CrabSprite.draw(canvas, pose, left + 2 * px, top + HEADROOM * px, px, body, facing, sp)
+            drawAccessories(canvas, pose, deco, left, top, px, facing, sp, cfg)
             if (pose == Pose.DIZZY) drawStars(canvas, left, top, px, t)
             canvas.restore()
+            if (deco.shake) drawShakeLines(canvas, w, top, px, t)
+            if (!deco.swirl.isNaN()) drawSwirl(canvas, left, top, px, deco.swirl)
         }
     }
 
@@ -152,14 +164,14 @@ object PetPainter {
      * 爬牆：整隻轉 90°、腳貼著牆。轉完是 11 寬 × 16 高，縮成 15 格高才放得進外框。
      * facing = 1 在右牆（腳朝右），-1 在左牆（腳朝左）
      */
-    private fun drawOnWall(canvas: Canvas, pose: Pose, w: Float, top: Float, px: Float, body: Int, facing: Int) {
+    private fun drawOnWall(canvas: Canvas, pose: Pose, w: Float, top: Float, px: Float, body: Int, facing: Int, sp: String) {
         val s = px * GH / CrabSprite.W
         val cx = if (facing > 0) w - CrabSprite.H * s / 2 else CrabSprite.H * s / 2
         val cy = top + GH * px / 2
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(if (facing > 0) -90f else 90f)
-        CrabSprite.draw(canvas, pose, -CrabSprite.W * s / 2, -CrabSprite.H * s / 2, s, body, 1)
+        CrabSprite.draw(canvas, pose, -CrabSprite.W * s / 2, -CrabSprite.H * s / 2, s, body, 1, sp)
         canvas.restore()
         if (pose == Pose.CLIMB_SLEEP) {
             zPaint.textSize = 3f * px
@@ -169,6 +181,32 @@ object PetPainter {
 
     private val zPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5B6EE1.toInt(); typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER } }
     private val starPaint by lazy { Paint().apply { color = 0xFFF5C518.toInt() } }
+
+    private val linePaint by lazy { Paint().apply { color = 0xAA8899AA.toInt() } }
+    /** 被甩：左右兩邊三條閃動的速度線 */
+    private fun drawShakeLines(canvas: Canvas, w: Float, top: Float, px: Float, t: Float) {
+        val on = (t * 12f).toInt() % 2 == 0
+        val th = px * 0.5f
+        for (k in 0 until 3) {
+            val y = top + (6f + k * 2.6f + if (on) 0.6f else 0f) * px
+            val len = (if (k == 1) 2.2f else 1.6f) * px
+            canvas.drawRect(0.2f * px, y, 0.2f * px + len, y + th, linePaint)
+            canvas.drawRect(w - 0.2f * px - len, y, w - 0.2f * px, y + th, linePaint)
+        }
+    }
+
+    /** 被抓著繞圈：身後一段虛線軌跡 */
+    private fun drawSwirl(canvas: Canvas, left: Float, top: Float, px: Float, deg: Float) {
+        val cx = left + 10 * px; val cy = top + 9 * px; val r = 6.6f * px
+        val s = px * 0.45f
+        for (k in 0 until 7) {
+            val a = Math.toRadians((deg - 25f - k * 18f).toDouble())
+            linePaint.alpha = 200 - k * 25
+            val x = cx + kotlin.math.cos(a).toFloat() * r; val y = cy + sin(a).toFloat() * r
+            canvas.drawRect(x - s, y - s, x + s, y + s, linePaint)
+        }
+        linePaint.alpha = 0xAA
+    }
 
     /** 頭暈：三顆像素星星繞著頭轉 */
     private fun drawStars(canvas: Canvas, left: Float, top: Float, px: Float, t: Float) {
@@ -234,13 +272,25 @@ object PetPainter {
         canvas.restore()
     }
 
-    private fun drawAccessories(canvas: Canvas, pose: Pose, d: Deco, left: Float, top: Float, px: Float, facing: Int) {
+    private fun drawAccessories(canvas: Canvas, pose: Pose, d: Deco, left: Float, top: Float, px: Float, facing: Int, sp: String = "crab", cfg: PetConfig? = null) {
         val sleep = pose == Pose.SLEEP
-        val dy = if (sleep) 1 else 0          // 睡覺時頭比較低
+        val penguin = sp == "penguin"
+        val dy = if (sleep) (if (penguin || sp == "snowman") 2 else 1) else 0          // 睡覺時頭比較低
         fun put(rows: List<String>, r: Int, c: Int) = CrabSprite.drawPixels(canvas, rows, r, c, left, top, px, ACC, facing, GW)
         val typing = pose == Pose.TYPE_A || pose == Pose.TYPE_B || pose == Pose.THINK
-        if (d.scarf && !typing) put(SCARF, 8 + dy, 5)
-        if (d.glasses && !sleep) put(GLASSES, 5, 7)
+        if (sp == "snowman") {
+            // 雪人的圍巾畫在本體裡；眼鏡對齊眼睛（第 6 列）
+            if (d.glasses && !sleep) put(GLASSES, 6, 7)
+        } else if (penguin) {
+            // 企鵝：圍巾圍在脖子（第 9 列），顏色跟著設定；眼鏡對齊眼睛（第 7 列）
+            val scarfColor = if (cfg != null && cfg.scarfOn) cfg.color else if (d.scarf) ACC.getValue('U') else null
+            if (scarfColor != null && !typing && pose != Pose.DANGLE_A && pose != Pose.DANGLE_B)
+                CrabSprite.drawPixels(canvas, P_SCARF, 9 + dy, 5, left, top, px, mapOf('U' to scarfColor), facing, GW)
+            if (d.glasses && !sleep) put(GLASSES, 7, 7)
+        } else {
+            if (d.scarf && !typing) put(SCARF, 8 + dy, 5)
+            if (d.glasses && !sleep) put(GLASSES, 5, 7)
+        }
         if (pose == Pose.PARA) Unit   // 頭頂被降落傘佔走了
         else if (d.board != null) {
             drawBoard(canvas, d.board, d.boardColor, left + 3 * px, top + 0.2f * px, 14 * px, 3.4f * px)
