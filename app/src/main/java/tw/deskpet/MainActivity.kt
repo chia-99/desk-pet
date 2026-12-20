@@ -621,6 +621,7 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     }
     Group("💧 喝水") { IntSlider("每日目標", cfg.waterGoal, 4..12, " 杯") { update(cfg.copy(waterGoal = it)) } }
     Group("🕹️ 小遊戲") {
+        SwitchRow("掛機打怪", cfg.idleOn, "開著時螢幕最下面有戰鬥列，寵物在裡面打怪；關掉寵物就回到桌面（進度會保留）") { update(cfg.copy(idleOn = it)) }
         SwitchRow("遊戲音效", cfg.gameSound) { update(cfg.copy(gameSound = it)) }
         Choice("掛機戰鬥列位置", listOf(false to "最下面", true to "最上面"), cfg.idleTop) { update(cfg.copy(idleTop = it)) }
         Hint("戰鬥列點不到，手指會穿過去點到底下的 App；按右邊的 ⬆ 升級、▾ 收起、✕ 結束。")

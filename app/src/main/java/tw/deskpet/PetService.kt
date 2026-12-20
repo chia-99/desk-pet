@@ -209,6 +209,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (cfg.swingPole != old.swingPole || cfg.swingX != old.swingX || cfg.swingRight != old.swingRight || cfg.swingY != old.swingY) main.post { previewSwing() }
         runnerView?.cfg = cfg; idleView?.cfg = cfg
         if (cfg.idleTop != old.idleTop) main.post { layoutIdle() }
+        // 設定裡的「掛機打怪」開關
+        if (cfg.idleOn != old.idleOn) main.post { if (cfg.idleOn) { if (idleGame == null) startIdle(expand = true) } else stopIdle() }
     }
 
     /** 依設定增減寵物數量、更新大小與透明度 */
@@ -1047,15 +1049,18 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             g.offline(gap)?.let { reportOffline(it) }
             val sv = IdleView(this, density, cfg, custom).apply { game = g }
             val lp = overlayParams(touchable = false).apply { alpha = 0.8f }   // 0.8 以下手指才穿得過去（Android 12+）
-            wm.addView(sv, lp)
-            idleView = sv; idleLp = lp
             val b = IdleButtons(this, density)
             b.onUp = { openUpgrades() }
             b.onToggle = { idleCollapsed = !idleCollapsed; if (idleCollapsed) closeUpgrades(); layoutIdle(); kick() }
             b.onClose = { stopIdle() }
             val blp = overlayParams(touchable = true)
+            idleView = sv; idleLp = lp; idleBtn = b; idleBtnLp = blp
+            if (expand) idleCollapsed = false
+            // 先算好大小位置再加進畫面（剛加進去還沒接上視窗前，更新大小會被略過，視窗就只有 1×1）
+            idleWasShowing = null
+            layoutIdle()
+            wm.addView(sv, lp)
             wm.addView(b, blp)
-            idleBtn = b; idleBtnLp = blp
             if (!cfg.idleOn) cfg.copy(idleOn = true).save(prefs)
             saveIdle()
         }
@@ -1073,6 +1078,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     private fun stopIdle() {
+        if (idleGame == null) return
         saveIdle()
         closeUpgrades()
         idleView?.let { runCatching { wm.removeView(it) } }
