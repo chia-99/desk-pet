@@ -374,8 +374,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         var deco = Deco()
         var scale = 1f
         private var passThrough = false
-        /** 休眠時代點：暫時讓開，讓那一下點到底下的 App */
-        private var tapThrough = false
         private var lastState = brain.state
         /** 上一次畫的內容；一樣就不重畫 */
         private var drawn: Any? = null
@@ -416,9 +414,9 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             view.invalidate()
         }
 
-        /** 待機或打字時點擊穿透：視窗不接收觸控，點到的是底下的 App。回傳是否有改變 */
+        /** 打字時點擊穿透：視窗不接收觸控，點到的是底下的 App。回傳是否有改變 */
         fun updatePass(): Boolean {
-            val pass = tapThrough || (brain.state == PetState.STANDBY && cfg.standbyTap == 1) || (brain.state == PetState.TYPING && cfg.typePass)
+            val pass = brain.state == PetState.TYPING && cfg.typePass
             if (pass == passThrough) return false
             passThrough = pass
             lp.flags = if (pass) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -459,17 +457,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             brain.x = cx - brain.w / 2; brain.y = cy - brain.h / 2
         }
 
-        /** 休眠時單擊穿透：寵物讓開一下，由無障礙服務在同一點代點 */
-        fun passTap(x: Float, y: Float) {
-            if (!KeyboardWatcher.canTap) return
-            tapThrough = true
-            if (updatePass()) safeUpdate(view, lp)
-            val restore = Runnable { if (tapThrough) { tapThrough = false; if (updatePass()) safeUpdate(view, lp) } }
-            main.postDelayed({
-                if (!KeyboardWatcher.tap(x, y) { main.postDelayed(restore, 30) }) restore.run()
-            }, 40)
-            main.postDelayed(restore, 1_000)    // 保險：不管怎樣一秒後恢復
-        }
 
         /** 坐上鞦韆：待機、半透明，等手指放開後再把自己拉到鞦韆前面 */
         fun perch() {
@@ -732,6 +719,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     private fun onDragStart(pet: Pet) {
+        // 從鞦韆上拖下來：鞦韆留著，想放回去也可以
+        if (swingPet === pet) { swingPet = null; swingView?.angle = 0f }
         if (cfg.menuItems().isNotEmpty()) showZone()
         if (cfg.swing && swingPet == null) showSwing(pet)
     }
@@ -872,8 +861,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         private var dragging = false
         private var longFired = false
         private var lastTapAt = 0L
-        /** 最後一次放開的位置（螢幕座標），代點用 */
-        private var upX = 0f; private var upY = 0f
         private var tracker: VelocityTracker? = null
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private val doubleWindow = 300L
@@ -888,11 +875,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         private fun onSingle() {
             if (pet === torchHolder && Torch.on.value) { setTorch(false); return }   // 手電筒開著：點一下關掉
             when (pet.brain.state) {
-                PetState.STANDBY -> when (cfg.standbyTap) {
-                    0 -> pet.passTap(upX, upY)            // 單擊穿透、雙擊喚醒
-                    2 -> if (!cfg.wakeDouble) pet.wakeUp()
-                    else -> Unit
-                }
+                PetState.STANDBY -> if (!cfg.wakeDouble) pet.wakeUp()
                 PetState.TYPING, PetState.LEAP, PetState.ALERT -> Unit
                 else -> pet.perform(GestureAction.of(cfg.tap))
             }
@@ -915,7 +898,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
         /** 需不需要等等看是不是雙擊 */
         private fun waitForDouble(): Boolean = if (pet === torchHolder && Torch.on.value) false else when (pet.brain.state) {
-            PetState.STANDBY -> cfg.standbyTap == 0 || cfg.wakeDouble
+            PetState.STANDBY -> cfg.wakeDouble
             PetState.TYPING, PetState.LEAP, PetState.ALERT -> false
             else -> GestureAction.of(cfg.doubleTap) != GestureAction.NONE
         }
@@ -944,7 +927,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 }
                 MotionEvent.ACTION_MOVE -> {
                     tracker?.addMovement(e)
-                    val movable = cfg.canDrag && b.state != PetState.TYPING && b.state != PetState.STANDBY &&
+                    // 坐在鞦韆上休眠時可以直接拖下來
+                    val movable = cfg.canDrag && b.state != PetState.TYPING && (b.state != PetState.STANDBY || b.onSwing) &&
                         b.state != PetState.LEAP && b.state != PetState.ALERT && !longFired
                     if (!dragging && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) {
                         removeCallbacks(longPress)
@@ -967,7 +951,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                     } else if (e.actionMasked == MotionEvent.ACTION_UP && !longFired &&
                         abs(e.rawX - downX) <= slop && abs(e.rawY - downY) <= slop) {
                         val now = System.currentTimeMillis()
-                        upX = e.rawX; upY = e.rawY
                         if (lastTapAt != 0L && now - lastTapAt < doubleWindow) {
                             removeCallbacks(pendingSingle); lastTapAt = 0L; onDouble()
                         } else if (waitForDouble()) {

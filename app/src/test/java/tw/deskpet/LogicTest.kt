@@ -423,4 +423,29 @@ class LogicTest {
         assertTrue(PetPainter.animated(cfg, null, Pose.DANGLE_A, Deco(shake = true)))
         assertEquals(Deco(swirl = Float.NaN), Deco())   // NaN 欄位也算一樣，才不會每幀重畫
     }
+
+    @Test fun dragOffSwing() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 900f; y = 60f }
+        b.perch(900f, 60f)
+        assertTrue(b.onSwing)
+        b.startDrag()                                   // 坐在鞦韆上直接拖
+        assertEquals(PetState.DRAGGED, b.state); assertTrue(!b.onSwing)
+        b.dragTo(500f, 600f); b.release(0f, 0f)
+        repeat(60 * 15) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertTrue(b.y > 1900f)                         // 放開後飄下來恢復活動
+        assertTrue(b.state != PetState.STANDBY)
+    }
+
+    @Test fun manualAndChangelog() {
+        val versions = Manual.CHANGELOG.map { it.version }
+        assertEquals(versions.size, versions.toSet().size)
+        assertEquals("1.0", versions.last())
+        assertTrue(Manual.CHANGELOG.all { it.items.isNotEmpty() })
+        // 版本號跟 App 的 versionName 一樣
+        val gradle = java.io.File("build.gradle.kts").takeIf { it.exists() } ?: java.io.File("app/build.gradle.kts")
+        assertTrue(gradle.readText().contains("versionName = \"${Manual.CURRENT}\""))
+        assertEquals(listOf("待機與鞦韆"), Manual.search("鞦韆").map { it.title }.filter { it == "待機與鞦韆" })
+        assertEquals(Manual.SECTIONS, Manual.search("  "))
+        assertTrue(Manual.search("找不到的字xyz").isEmpty())
+    }
 }

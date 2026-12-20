@@ -52,7 +52,6 @@ data class PetConfig(
     val canDrag: Boolean = true,
     val standbyAlpha: Int = 35,
     val wakeDouble: Boolean = true,   // true：雙擊喚醒；false：單擊喚醒
-    val standbyTap: Int = 0,          // 休眠時點擊：0 單擊穿透、雙擊喚醒，1 全部穿透，2 不穿透
     val autoStandby: Int = 0,         // 閒置幾分鐘自動待機，0 = 關閉
     // 功能輪盤
     val menu: String = MenuItem.entries.joinToString(",") { it.id },
@@ -110,6 +109,7 @@ data class PetConfig(
     // App
     val theme: String = "system",     // system / light / dark
     val bootStart: Boolean = false,
+    val helpSeen: String = "",        // 看過哪一版的更新日誌（說明按鈕的紅點）
 ) {
     fun phraseList(): List<String> = phrases.lines().map { it.trim() }.filter { it.isNotEmpty() }
     fun menuItems(): List<MenuItem> {
@@ -139,7 +139,7 @@ data class PetConfig(
         "sleepAfter" to sleepAfter, "sleepLen" to sleepLen,
         "climb" to climb, "climbFreq" to climbFreq, "struggle" to struggle, "chute" to chute,
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
-        "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble, "standbyTap" to standbyTap,
+        "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble,
         "autoStandby" to autoStandby,
         "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
@@ -151,7 +151,7 @@ data class PetConfig(
         "night" to night, "fullscreenHide" to fullscreenHide,
         "sleepOn" to sleepOn, "sleepAt" to sleepAt, "sleepEvery" to sleepEvery, "sleepUntil" to sleepUntil, "sleepDays" to sleepDays, "sleepText" to sleepText,
         "chatty" to chatty, "chatFreq" to chatFreq, "name" to name, "phrases" to phrases,
-        "theme" to theme, "bootStart" to bootStart,
+        "theme" to theme, "bootStart" to bootStart, "helpSeen" to helpSeen,
     )
 
     companion object {
@@ -186,8 +186,6 @@ data class PetConfig(
                 climb = get("climb"), climbFreq = get("climbFreq"), struggle = get("struggle"), chute = get("chute"),
                 tap = get("tap"), doubleTap = get("doubleTap"), longPress = get("longPress"), canDrag = get("canDrag"),
                 standbyAlpha = get("standbyAlpha"), wakeDouble = get("wakeDouble"),
-                // v1.4 以前是「待機時點擊穿透」開關
-                standbyTap = if (!all.containsKey("standbyTap") && all["standbyPass"] == true) 1 else get("standbyTap"),
                 autoStandby = get("autoStandby"),
                 menu = get("menu"),
                 // v1.2 以前沒有這個欄位：當時只有前 7 個功能
@@ -202,7 +200,7 @@ data class PetConfig(
                 night = get("night"), fullscreenHide = get("fullscreenHide"),
                 sleepOn = get("sleepOn"), sleepAt = get("sleepAt"), sleepEvery = get("sleepEvery"), sleepUntil = get("sleepUntil"), sleepDays = get("sleepDays"), sleepText = get("sleepText"),
                 chatty = get("chatty"), chatFreq = get("chatFreq"), name = get("name"), phrases = get("phrases"),
-                theme = get("theme"), bootStart = get("bootStart"),
+                theme = get("theme"), bootStart = get("bootStart"), helpSeen = get("helpSeen"),
             )
         }
 

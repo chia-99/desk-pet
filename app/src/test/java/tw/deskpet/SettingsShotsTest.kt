@@ -28,12 +28,13 @@ class SettingsShotsTest {
         PetData.load(rule.activity)
         PetData.affection = 72
         var page by mutableStateOf<Page?>(null)
+        var helpTab by mutableStateOf<Int?>(null)
         var dark by mutableStateOf(false)
         rule.setContent {
             var cfg by androidx.compose.runtime.remember { mutableStateOf(PetConfig(quiet = true)) }
             PetTheme(dark) {
-                androidx.compose.runtime.key(page, dark) {
-                    SettingsApp(cfg, { cfg = it }, canDraw = true, a11yOn = false, startPage = page)
+                androidx.compose.runtime.key(page, dark, helpTab) {
+                    SettingsApp(cfg, { cfg = it }, canDraw = true, a11yOn = false, startPage = page, startHelp = helpTab)
                 }
             }
         }
@@ -46,6 +47,17 @@ class SettingsShotsTest {
             rule.runOnUiThread { view.draw(Canvas(bmp)) }
             val name = "settings_" + (p?.name?.lowercase() ?: "home") + if (d) "_dark" else ""
             File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        // 使用說明書：功能教學、更新日誌
+        page = null; dark = false
+        for (t in 0..1) {
+            helpTab = t
+            rule.mainClock.advanceTimeBy(800)
+            rule.waitForIdle()
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(Canvas(bmp)) }
+            File(dir, "help_$t.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }
