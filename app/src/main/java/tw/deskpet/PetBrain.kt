@@ -8,13 +8,16 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY, LAND, HOLD }
+enum class PetState { IDLE, WALK, SLEEP, HAPPY, DRAGGED, FALLING, TYPING, STANDBY, CLIMB, HANG, DIZZY, LAND, HOLD, LEAP, ALERT }
 
 /** 一隻寵物的行為與物理，不碰任何 Android API，方便單元測試 */
 class PetBrain(private val rnd: Random = Random.Default) {
     companion object {
         /** 撐傘時往下飄的速度（dp/s） */
         const val CHUTE_VY = 230f
+        const val LEAP_ALERT = 0
+        const val LEAP_PERCH = 1
+        const val LEAP_STANDBY = 2
         private const val SWAY_W = 2.6f
     }
 
@@ -81,6 +84,16 @@ class PetBrain(private val rnd: Random = Random.Default) {
     private var lastAngle = Float.NaN
     private var slowTime = 0f
     private var dizzyAfter = false
+
+    /** 跳躍：中心點從 (leapX0, leapY0) 畫拋物線跳到 (leapX1, leapY1)，到了以後做 leapThen */
+    private var leapX0 = 0f; private var leapY0 = 0f
+    private var leapX1 = 0f; private var leapY1 = 0f
+    private var leapLen = 0.7f
+    private var leapThen = LEAP_ALERT
+    /** 跳到哪了（0–1），沒在跳是 1 */
+    val leapProgress get() = if (state == PetState.LEAP) (stateTime / leapLen).coerceIn(0f, 1f) else 1f
+    /** 這次跳躍是不是要上鞦韆 */
+    val leapingToSwing get() = state == PetState.LEAP && leapThen == LEAP_PERCH
 
     /** 舉著手電筒：停在原地照著，不走也不掉 */
     var torchHold = false; private set
@@ -206,6 +219,23 @@ class PetBrain(private val rnd: Random = Random.Default) {
             PetState.DIZZY -> if (stateTime > 1.5f) go(PetState.IDLE, idleLen(p))
             PetState.LAND -> if (stateTime > 0.8f) go(PetState.IDLE, idleLen(p))
             PetState.HOLD -> { idleTotal = 0f; vx = 0f; vy = 0f }
+            PetState.ALERT -> { idleTotal = 0f; vx = 0f; vy = 0f }
+            PetState.LEAP -> {
+                idleTotal = 0f
+                val t = leapProgress
+                val arc = (sin(PI * t) * (h * 0.8f + max(0f, leapY0 - leapY1) * 0.45f + max(0f, leapY1 - leapY0) * 0.1f)).toFloat()   // 往上跳也會越過落點再落下
+                x = leapX0 + (leapX1 - leapX0) * t - w / 2
+                y = leapY0 + (leapY1 - leapY0) * t - arc - h / 2
+                if (leapX1 != leapX0) facing = if (leapX1 > leapX0) 1 else -1
+                if (t >= 1f) {
+                    x = leapX1 - w / 2; y = leapY1 - h / 2
+                    when (leapThen) {
+                        LEAP_PERCH -> perch(x, y)
+                        LEAP_STANDBY -> standby()
+                        else -> go(PetState.ALERT)
+                    }
+                }
+            }
             PetState.TYPING -> {
                 if (typingInterval > 0f) thinkTime = 0f else thinkTime += dt
             }
@@ -338,7 +368,7 @@ class PetBrain(private val rnd: Random = Random.Default) {
     /** 打開手電筒：停在現在的位置舉著 */
     fun hold() {
         torchHold = true
-        if (state == PetState.DRAGGED || state == PetState.TYPING || state == PetState.STANDBY) return
+        if (state == PetState.DRAGGED || state == PetState.TYPING || state == PetState.STANDBY || state == PetState.LEAP || state == PetState.ALERT) return
         if (onWall()) { y = lastMaxY; facing = -wallSide }
         vx = 0f; vy = 0f; hop = 0f; go(PetState.HOLD)
     }
@@ -391,6 +421,22 @@ class PetBrain(private val rnd: Random = Random.Default) {
     /** 鞦韆擺動時更新位置 */
     fun swingTo(px: Float, py: Float) { if (onSwing) { x = px; y = py } }
 
+    /**
+     * 跳到某個點（寵物中心），到了以後：LEAP_ALERT 站著提醒、LEAP_PERCH 坐上鞦韆、LEAP_STANDBY 原地待機。
+     * 跳的途中寵物變大變小也沒關係，位置都用中心算。
+     */
+    fun leapTo(cx: Float, cy: Float, then: Int, len: Float = 0.7f) {
+        if (onWall()) { y = lastMaxY; facing = -wallSide }
+        leapX0 = x + w / 2; leapY0 = y + h / 2
+        leapX1 = cx; leapY1 = cy; leapThen = then; leapLen = len
+        vx = 0f; vy = 0f; hop = 0f
+        go(PetState.LEAP)
+    }
+    /** 目標在動（鞦韆在擺）：更新落點 */
+    fun retarget(cx: Float, cy: Float) { if (state == PetState.LEAP) { leapX1 = cx; leapY1 = cy } }
+    /** 提醒結束：從放大的位置掉下來（有降落傘） */
+    fun dismissAlert() { if (state == PetState.ALERT || state == PetState.LEAP) { vx = 0f; vy = 0f; go(PetState.FALLING) } }
+
     /** 從螢幕邊緣外面走回來（全螢幕結束時） */
     fun enterFrom(side: Int, screenW: Float, p: Params) {
         x = if (side < 0) -w else screenW
@@ -400,7 +446,8 @@ class PetBrain(private val rnd: Random = Random.Default) {
 
     /** 被點一下：醒來、開心跳一下 */
     fun poke() {
-        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY || state == PetState.HOLD) return
+        if (state == PetState.TYPING || state == PetState.STANDBY || state == PetState.DIZZY || state == PetState.HOLD ||
+            state == PetState.LEAP || state == PetState.ALERT) return
         if (onWall()) { hangMode = 1; go(PetState.HANG, 2f); return }   // 在牆上：揮揮鉗子
         idleTotal = 0f; vx = 0f; go(PetState.HAPPY)
     }
@@ -423,6 +470,9 @@ class PetBrain(private val rnd: Random = Random.Default) {
         }
         PetState.LAND -> Pose.PARA_LAND
         // 剛打開時開心地舉高，之後慢慢眨眼站著照
+        PetState.LEAP -> Pose.HAPPY
+        // 提醒：揉揉眼睛、打哈欠（閉眼和睜眼交替）
+        PetState.ALERT -> when { stateTime % 2.4f < 0.9f -> Pose.SLEEP; stateTime % 2.4f < 1.05f -> Pose.IDLE_B; else -> Pose.IDLE_A }
         PetState.HOLD -> if (stateTime < 1.4f) Pose.HAPPY else if (stateTime % 3f < 0.15f) Pose.IDLE_B else Pose.IDLE_A
         PetState.FALLING -> if (chute) Pose.PARA else if (struggling) { if ((stateTime / 0.1f).toInt() % 2 == 0) Pose.DANGLE_A else Pose.DANGLE_B } else Pose.IDLE_A
         PetState.DIZZY -> Pose.DIZZY
