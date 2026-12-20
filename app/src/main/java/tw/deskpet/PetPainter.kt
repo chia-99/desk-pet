@@ -98,6 +98,13 @@ object PetPainter {
         return Color.argb(Color.alpha(c), mix(Color.red(c)), mix(Color.green(c)), mix(Color.blue(c)))
     }
 
+    /** 這一格的畫面會不會隨時間變（不會的話姿勢、配件沒變就不用重畫） */
+    fun animated(cfg: PetConfig, custom: Bitmap?, pose: Pose, deco: Deco): Boolean =
+        (cfg.useCustomImage && custom != null) || pose == Pose.DIZZY || deco.shake || (deco.torch && deco.torchT < TORCH_ANIM)
+
+    /** 手電筒開燈動畫長度（秒），之後畫面固定 */
+    const val TORCH_ANIM = 1.7f
+
     /**
      * @param t 秒數，用來做自訂圖片的彈跳動畫
      */

@@ -53,6 +53,8 @@ class MainActivity : ComponentActivity() {
     private val canDraw = mutableStateOf(false)
     private val a11yOn = mutableStateOf(false)
     private val exactOk = mutableStateOf(true)
+    private val notifyOk = mutableStateOf(true)
+    private val batteryOk = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,23 +71,49 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
                 )
             }
+            val askOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            val openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
             PetTheme(dark) {
-                SettingsApp(
-                    cfg = cfg, update = { cfg = it; it.save(prefs) },
-                    canDraw = canDraw.value, a11yOn = a11yOn.value, exactOk = exactOk.value,
-                    askOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
-                    openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                )
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    if (!cfg.onboarded) Onboarding(
+                        cfg, Perms(notifyOk.value, canDraw.value, batteryOk.value, a11yOn.value, exactOk.value),
+                        askNotify = { if (Build.VERSION.SDK_INT >= 33) notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        askOverlay = askOverlay,
+                        askBattery = { askBattery() },
+                        openA11y = openA11y,
+                        askExact = { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },
+                    ) { start ->
+                        cfg = cfg.copy(onboarded = true); cfg.save(prefs)
+                        if (start && canDraw.value) PetService.start(this@MainActivity)
+                    } else SettingsApp(
+                        cfg = cfg, update = { cfg = it; it.save(prefs) },
+                        canDraw = canDraw.value, a11yOn = a11yOn.value, exactOk = exactOk.value,
+                        askOverlay = askOverlay, openA11y = openA11y,
+                    )
+                }
             }
         }
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+
+    /** 把桌寵從電池最佳化排除；不行的話打開電池最佳化清單 */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askBattery() {
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+    }
+
+    private fun refresh() {
+        canDraw.value = Settings.canDrawOverlays(this)
+        a11yOn.value = KeyboardWatcher.isEnabled(this)
+        exactOk.value = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        notifyOk.value = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        batteryOk.value = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
     }
 
     override fun onResume() {
         super.onResume()
-        canDraw.value = Settings.canDrawOverlays(this)
-        a11yOn.value = KeyboardWatcher.isEnabled(this)
-        exactOk.value = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        refresh()
     }
 }
 
@@ -117,24 +145,37 @@ enum class Page(val icon: String, val title: String, val desc: String) {
 fun SettingsApp(
     cfg: PetConfig, update: (PetConfig) -> Unit,
     canDraw: Boolean, a11yOn: Boolean = false, exactOk: Boolean = true,
-    askOverlay: () -> Unit = {}, openA11y: () -> Unit = {}, startPage: Page? = null,
+    askOverlay: () -> Unit = {}, openA11y: () -> Unit = {}, startPage: Page? = null, startHelp: Int? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(startPage) }
+    var help by rememberSaveable { mutableStateOf(startHelp != null) }
+    var helpTab by rememberSaveable { mutableStateOf(startHelp ?: 0) }
     // 首頁有自己的捲動位置，從分類頁返回時停在原本的地方；分類頁每次都從頂端開始
     val homeScroll = rememberScrollState()
     val pageScroll = remember(page) { ScrollState(0) }
-    BackHandler(page != null) { page = null }
+    val helpScroll = remember(help, helpTab) { ScrollState(0) }
+    BackHandler(page != null || help) { if (help) help = false else page = null }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text(page?.let { "${it.icon} ${it.title}" } ?: "桌寵", fontWeight = FontWeight.Bold) },
-            navigationIcon = { if (page != null) TextButton(onClick = { page = null }) { Text("‹ 返回", fontSize = 16.sp) } },
+            title = { Text(if (help) "📖 使用說明書" else page?.let { "${it.icon} ${it.title}" } ?: "桌寵", fontWeight = FontWeight.Bold) },
+            navigationIcon = {
+                if (help) TextButton(onClick = { help = false }) { Text("‹ 返回", fontSize = 16.sp) }
+                else if (page != null) TextButton(onClick = { page = null }) { Text("‹ 返回", fontSize = 16.sp) }
+            },
+            actions = {
+                if (page == null && !help) HelpButton(cfg.helpSeen != Manual.CURRENT) {
+                    help = true
+                    if (cfg.helpSeen != Manual.CURRENT) { helpTab = 1; update(cfg.copy(helpSeen = Manual.CURRENT)) }   // 有新版本：先看更新日誌
+                }
+            },
         )
     }) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(if (page == null) homeScroll else pageScroll).padding(horizontal = 16.dp),
+            Modifier.padding(pad).fillMaxSize().verticalScroll(if (help) helpScroll else if (page == null) homeScroll else pageScroll).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            when (page) {
+            if (help) HelpPage(helpTab, { helpTab = it }) { help = false; page = it }
+            else when (page) {
                 null -> HomePage(cfg, canDraw, askOverlay) { page = it }
                 Page.LOOK -> LookPage(cfg, update)
                 Page.BEHAVE -> BehavePage(cfg, update)
@@ -148,6 +189,92 @@ fun SettingsApp(
                 Page.DATA -> DataPage(update)
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// ================= 使用說明書＋更新日誌 =================
+
+/** 主頁右上角的「📖 說明」；出新版本時亮紅點 */
+@Composable
+private fun HelpButton(dot: Boolean, onClick: () -> Unit) {
+    Box(Modifier.padding(end = 10.dp)) {
+        OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+            Text("📖 說明", fontWeight = FontWeight.Bold)
+        }
+        if (dot) Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
+    }
+}
+
+@Composable
+private fun HelpPage(tab: Int, setTab: (Int) -> Unit, openPage: (Page) -> Unit) {
+    // 分頁：功能教學／更新日誌
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp)) {
+        listOf("功能教學", "更新日誌").forEachIndexed { i, t ->
+            val on = i == tab
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(19.dp))
+                    .background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .clickable { setTab(i) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(t, fontWeight = FontWeight.Bold, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+    if (tab == 0) ManualList(openPage) else ChangelogList()
+}
+
+@Composable
+private fun ManualList(openPage: (Page) -> Unit) {
+    var q by rememberSaveable { mutableStateOf("") }
+    var open by rememberSaveable { mutableStateOf(setOf<String>()) }
+    OutlinedTextField(q, { q = it }, placeholder = { Text("🔍 搜尋功能，例如「鞦韆」") }, singleLine = true,
+        shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth())
+    val list = Manual.search(q)
+    if (list.isEmpty()) Hint("找不到「$q」相關的說明")
+    list.forEach { s ->
+        val expanded = s.title in open || q.isNotBlank()
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.clickable { open = if (s.title in open) open - s.title else open + s.title }.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
+                    Text(s.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (expanded) "▴" else "▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (expanded) {
+                    Spacer(Modifier.height(6.dp))
+                    s.steps.forEachIndexed { i, step ->
+                        Row(Modifier.padding(start = 30.dp, top = 3.dp)) {
+                            Text("${i + 1}.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
+                            Text(step, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    s.page?.let { p ->
+                        OutlinedButton(onClick = { openPage(p) }, modifier = Modifier.padding(start = 30.dp, top = 6.dp)) { Text("前往「${p.title}」設定 ›") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangelogList() {
+    Manual.CHANGELOG.forEachIndexed { i, r ->
+        val now = i == 0
+        Card(
+            Modifier.fillMaxWidth(),
+            border = if (now) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("v${r.version}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (now) Text("目前版本", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp, vertical = 1.dp))
+                    Spacer(Modifier.weight(1f))
+                    Hint(r.date)
+                }
+                r.items.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 3.dp)) }
+            }
         }
     }
 }
@@ -195,6 +322,14 @@ private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, o
             }
         }
     }
+}
+
+/** 權限引導用的預覽 */
+@Composable
+fun PetPreview(cfg: PetConfig) {
+    val ctx = LocalContext.current
+    val custom = remember(cfg.customStamp) { PetPainter.loadCustom(ctx) }
+    Preview(cfg, custom)
 }
 
 /** 設定頁頂端的即時預覽，會輪流播放各種動作 */
@@ -429,16 +564,7 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boo
     Group("待機模式") {
         Hint("待機時寵物變半透明、停在原地，不說話也不亂跑，提醒時間到才會醒來。")
         IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
-        Choice("休眠時點擊", listOf(0 to "單擊穿透、雙擊喚醒", 1 to "全部穿透", 2 to "不穿透"), cfg.standbyTap) { update(cfg.copy(standbyTap = it)) }
-        when (cfg.standbyTap) {
-            0 -> {
-                Hint("點一下會傳到底下的 App（晚約 0.3 秒），連點兩下叫醒。只有點一下會穿透，滑動、長按不會。")
-                A11yStatus(a11yOn, openA11y)
-                if (a11yOn) Hint("如果點了沒有穿透：到無障礙設定把「桌寵」關掉再打開一次，讓它可以「執行手勢」。")
-            }
-            1 -> Hint("點牠會點到底下的 App；要從通知列的「叫醒」喚醒。")
-            else -> DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
-        }
+        DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
         SwitchRow("鞦韆", cfg.swing, "休眠時（雙擊、長按或自動待機）自己跳上右上角的鞦韆坐著；拖著寵物時也可以放上去。叫醒後跳下來") { update(cfg.copy(swing = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
@@ -608,9 +734,10 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     }
     Group("啟動") {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
+        OutlinedButton(onClick = { update(cfg.copy(onboarded = false)) }) { Text("重新看一次權限引導") }
     }
     Group("關於") {
-        Text("桌寵 v1.5")
+        Text("桌寵 v${Manual.CURRENT}")
     }
 }
 

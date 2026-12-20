@@ -1,8 +1,6 @@
 package tw.deskpet
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.graphics.Path
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Rect
@@ -14,7 +12,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 
 /**
  * 無障礙服務：只用來知道「鍵盤在哪裡」和「有沒有在打字」，不讀取任何文字內容。
- * 休眠時單擊穿透：寵物把那一下讓開，再由這裡「代點」到底下的 App。
  */
 class KeyboardWatcher : AccessibilityService() {
     companion object {
@@ -25,22 +22,7 @@ class KeyboardWatcher : AccessibilityService() {
         @Volatile var fullscreen = false
             private set
         private val typeTimes = ArrayDeque<Long>()
-        @Volatile private var self: KeyboardWatcher? = null
 
-        /** 能不能代點（服務開著，而且允許執行手勢） */
-        val canTap: Boolean get() = self != null
-
-        /** 在螢幕座標 (x, y) 點一下；做不到回傳 false。done 在點完（或失敗）後呼叫 */
-        fun tap(x: Float, y: Float, done: () -> Unit): Boolean {
-            val s = self ?: return false
-            val path = Path().apply { moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f)) }
-            val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 40)).build()
-            val cb = object : GestureResultCallback() {
-                override fun onCompleted(d: GestureDescription?) = done()
-                override fun onCancelled(d: GestureDescription?) = done()
-            }
-            return runCatching { s.dispatchGesture(g, cb, null) }.getOrDefault(false)
-        }
 
         /** 最近 1.5 秒每秒打幾下 */
         fun typingRate(now: Long = System.currentTimeMillis()): Float = synchronized(typeTimes) {
@@ -57,10 +39,14 @@ class KeyboardWatcher : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val poll = object : Runnable {
-        override fun run() { check(); handler.postDelayed(this, 400) }
+        // 視窗變化時會馬上檢查；這裡只是保險，一秒看一次就好
+        override fun run() { check(); handler.postDelayed(this, 1000) }
     }
 
-    override fun onServiceConnected() { self = this; handler.post(poll) }
+    override fun onServiceConnected() { handler.post(poll) }
+
+    /** 視窗 id → 是不是系統介面（狀態列） */
+    private val sysUi = HashMap<Int, Boolean>()
 
     /** 鍵盤視窗的 id，用來認出「鍵盤本身在動」的事件 */
     @Volatile private var imeWindowId = -1
@@ -91,13 +77,15 @@ class KeyboardWatcher : AccessibilityService() {
                     AccessibilityWindowInfo.TYPE_SYSTEM -> {
                         // 狀態列：系統介面、貼在最上面、很矮
                         if (r.top <= 0 && r.height() in 1 until screenH / 8) {
-                            val root = w.root
-                            if (root?.packageName == "com.android.systemui") statusBar = true
+                            // 讀視窗內容比較花時間：同一個視窗記住答案
+                            val sys = sysUi.getOrPut(w.id) { w.root?.packageName == "com.android.systemui" }
+                            if (sys) statusBar = true
                         }
                     }
                 }
             }
         }
+        if (sysUi.size > 64) sysUi.clear()
         keyboardTop = top
         imeWindowId = ime
         fullscreen = appWindow && !statusBar
@@ -107,7 +95,6 @@ class KeyboardWatcher : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(poll)
-        if (self === this) self = null
         keyboardTop = -1
         fullscreen = false
         super.onDestroy()
