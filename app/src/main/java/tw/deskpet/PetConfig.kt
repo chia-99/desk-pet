@@ -24,8 +24,8 @@ enum class GestureAction(val id: String, val label: String) {
 data class PetConfig(
     // 外觀
     val useCustomImage: Boolean = false,
-    val species: String = "crab",     // 內建角色："crab" 螃蟹、"penguin" 企鵝
-    val scarfOn: Boolean = true,      // 企鵝戴圍巾（顏色用 color）
+    val species: String = "crab",     // 內建角色："crab" 螃蟹、"penguin" 企鵝、"snowman" 雪人
+    val scarfOn: Boolean = true,      // 企鵝、雪人戴圍巾（顏色用 color）
     val customStamp: Long = 0L,
     val color: Int = 0xFFE8743B.toInt(),
     val size: Int = 5,

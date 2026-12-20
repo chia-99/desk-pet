@@ -201,9 +201,8 @@ object CrabSprite {
 
     /** 在 (left, top) 畫一隻螃蟹（或企鵝），每個像素邊長 px；facing = -1 時左右翻轉 */
     fun draw(canvas: Canvas, pose: Pose, left: Float, top: Float, px: Float, body: Int, facing: Int = 1, species: String = "crab") {
-        val penguin = species == "penguin"
-        val pal = if (penguin) PenguinSprite.palette else palette(body)
-        val rows = (if (penguin) PenguinSprite.frames else frames).getValue(pose)
+        val pal = when (species) { "penguin" -> PenguinSprite.palette; "snowman" -> SnowmanSprite.palette(body); else -> palette(body) }
+        val rows = when (species) { "penguin" -> PenguinSprite.frames; "snowman" -> SnowmanSprite.frames; else -> frames }.getValue(pose)
         for ((r, row) in rows.withIndex()) {
             for (c in row.indices) {
                 val color = pal[row[c]] ?: continue

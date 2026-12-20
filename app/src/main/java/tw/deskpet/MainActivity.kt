@@ -332,17 +332,18 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     Preview(cfg, custom)
     Group("角色") {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(!cfg.useCustomImage && cfg.species == "crab", { update(cfg.copy(useCustomImage = false, species = "crab")) }, SegmentedButtonDefaults.itemShape(0, 3)) { Text("🦀 螃蟹") }
-            SegmentedButton(!cfg.useCustomImage && cfg.species == "penguin", { update(cfg.copy(useCustomImage = false, species = "penguin")) }, SegmentedButtonDefaults.itemShape(1, 3)) { Text("🐧 企鵝") }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "crab", { update(cfg.copy(useCustomImage = false, species = "crab")) }, SegmentedButtonDefaults.itemShape(0, 4)) { Text("🦀 螃蟹", maxLines = 1) }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "penguin", { update(cfg.copy(useCustomImage = false, species = "penguin")) }, SegmentedButtonDefaults.itemShape(1, 4)) { Text("🐧 企鵝", maxLines = 1) }
+            SegmentedButton(!cfg.useCustomImage && cfg.species == "snowman", { update(cfg.copy(useCustomImage = false, species = "snowman")) }, SegmentedButtonDefaults.itemShape(2, 4)) { Text("⛄ 雪人", maxLines = 1) }
             SegmentedButton(cfg.useCustomImage, {
                 if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
-            }, SegmentedButtonDefaults.itemShape(2, 3)) { Text("自訂圖片") }
+            }, SegmentedButtonDefaults.itemShape(3, 4)) { Text("🖼 自訂", maxLines = 1) }
         }
         if (cfg.useCustomImage) {
             OutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
             Hint("建議用去背的 PNG，角色面朝左。寵物會自動彈跳、擠壓、翻面。")
         } else {
-            val penguin = cfg.species == "penguin"
+            val penguin = cfg.species == "penguin" || cfg.species == "snowman"   // 企鵝、雪人：顏色＝圍巾
             if (penguin) SwitchRow("戴圍巾", cfg.scarfOn) { update(cfg.copy(scarfOn = it)) }
             if (!penguin || cfg.scarfOn) {
             Label(if (penguin) "圍巾顏色" else "顏色")

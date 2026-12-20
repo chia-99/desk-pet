@@ -128,8 +128,10 @@ object PetPainter {
             val px = min(w / GW, h / GH)
             val left = (w - px * GW) / 2
             val top = h - px * GH
-            val body = if (deco.thirsty) thirstyColor(cfg.color) else cfg.color
             val sp = cfg.species
+            // 雪人：身體顏色＝圍巾顏色；不戴圍巾就是白的
+            val base = if (sp == "snowman" && !cfg.scarfOn) 0xFFFAFCFF.toInt() else cfg.color
+            val body = if (deco.thirsty) thirstyColor(base) else base
             if (pose.onWall) {
                 drawOnWall(canvas, pose, w, top, px, body, facing, sp)
                 return
@@ -137,7 +139,7 @@ object PetPainter {
             canvas.save()
             // 拎著時以頭頂為支點擺盪；甩出去時繞身體中心轉
             // 企鵝走路左右搖擺
-            val waddle = if (sp == "penguin") when (pose) { Pose.WALK_A -> -7f; Pose.WALK_B -> 7f; else -> 0f } else 0f
+            val waddle = if (sp == "penguin" || sp == "snowman") when (pose) { Pose.WALK_A -> -7f; Pose.WALK_B -> 7f; else -> 0f } else 0f
             val tiltAll = deco.tilt + waddle + (if (deco.swing.isNaN()) 0f else deco.swing)
             if (tiltAll != 0f) {
                 // 轉的時候稍微縮小，不要被視窗邊緣切掉
@@ -273,10 +275,13 @@ object PetPainter {
     private fun drawAccessories(canvas: Canvas, pose: Pose, d: Deco, left: Float, top: Float, px: Float, facing: Int, sp: String = "crab", cfg: PetConfig? = null) {
         val sleep = pose == Pose.SLEEP
         val penguin = sp == "penguin"
-        val dy = if (sleep) (if (penguin) 2 else 1) else 0          // 睡覺時頭比較低
+        val dy = if (sleep) (if (penguin || sp == "snowman") 2 else 1) else 0          // 睡覺時頭比較低
         fun put(rows: List<String>, r: Int, c: Int) = CrabSprite.drawPixels(canvas, rows, r, c, left, top, px, ACC, facing, GW)
         val typing = pose == Pose.TYPE_A || pose == Pose.TYPE_B || pose == Pose.THINK
-        if (penguin) {
+        if (sp == "snowman") {
+            // 雪人的圍巾畫在本體裡；眼鏡對齊眼睛（第 6 列）
+            if (d.glasses && !sleep) put(GLASSES, 6, 7)
+        } else if (penguin) {
             // 企鵝：圍巾圍在脖子（第 9 列），顏色跟著設定；眼鏡對齊眼睛（第 7 列）
             val scarfColor = if (cfg != null && cfg.scarfOn) cfg.color else if (d.scarf) ACC.getValue('U') else null
             if (scarfColor != null && !typing && pose != Pose.DANGLE_A && pose != Pose.DANGLE_B)

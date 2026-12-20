@@ -11,7 +11,7 @@ class PetBrainTest {
     private fun brain() = PetBrain(Random(1)).apply { w = 80f; h = 55f }
 
     @Test fun framesAreAllSameSize() {
-        for (set in listOf(CrabSprite.frames, PenguinSprite.frames)) {
+        for (set in listOf(CrabSprite.frames, PenguinSprite.frames, SnowmanSprite.frames)) {
             assertEquals(Pose.entries.toSet(), set.keys)
             for ((pose, rows) in set) {
                 assertEquals("$pose 行數", CrabSprite.H, rows.size)
