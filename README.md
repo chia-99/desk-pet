@@ -67,6 +67,10 @@ Android 懸浮桌寵：一隻像素螃蟹（或企鵝、雪人）會在桌面和
 
 設定改了會即時套用到正在跑的寵物上。
 
+## 下載
+
+到 [Releases](../../releases) 下載最新的 `desk-pet-x.y.apk`。合併到 main 時 GitHub Actions 會自動打包，`versionName` 是新版本就發一個 Release（說明取自 `Manual.kt` 的更新日誌）。簽章金鑰放在 repo 的 Secret `DESKPET_KEYSTORE_B64`。
+
 ## 建置
 ```
 gradle assembleRelease          # APK 在 app/build/outputs/apk/release/

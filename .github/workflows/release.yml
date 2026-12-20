@@ -1,0 +1,71 @@
+# 合併到 main 時自動打包 APK，versionName 是新的版本就發一個 GitHub Release
+name: Release APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: echo "name=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+
+      - name: Already released?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.name }}" >/dev/null 2>&1; then
+            echo "v${{ steps.ver.outputs.name }} 已經發佈過了，略過"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.skip != 'true'
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Restore signing key
+        if: steps.check.outputs.skip != 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.DESKPET_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 Secret DESKPET_KEYSTORE_B64（簽章金鑰），請到 Settings → Secrets and variables → Actions 新增"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "DESKPET_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        if: steps.check.outputs.skip != 'true'
+        run: gradle --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Publish release
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.ver.outputs.name }}"
+          cp app/build/outputs/apk/release/app-release.apk "desk-pet-$v.apk"
+          python3 .github/release_notes.py > notes.md
+          gh release create "v$v" "desk-pet-$v.apk" --title "桌寵 v$v" --notes-file notes.md --target "${{ github.sha }}"
