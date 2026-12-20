@@ -65,7 +65,7 @@ private val dark @Composable get() = MaterialTheme.colorScheme.surface.luminance
 @Composable
 fun PanelFrame(item: MenuItem, host: PanelHost, content: @Composable ColumnScope.() -> Unit) {
     Card(
-        Modifier.width(296.dp).padding(6.dp),
+        Modifier.width(if (item == MenuItem.TIMETABLE) 340.dp else 296.dp).padding(6.dp),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(8.dp),
@@ -97,6 +97,8 @@ fun Panel(item: MenuItem, host: PanelHost, waterGoal: Int) = PanelFrame(item, ho
         MenuItem.COUNTDOWN -> CountdownPanel(host)
         MenuItem.TORCH -> TorchPanel(host)
         MenuItem.MARQUEE -> MarqueePanel(host)
+        MenuItem.TIMETABLE -> TimetablePanel(host)
+        MenuItem.GAME -> Text("🕹️ 從輪盤點小遊戲就會打開", fontSize = 13.sp)
     }
 }
 
@@ -483,4 +485,108 @@ private fun MarqueePanel(host: PanelHost) {
         },
         modifier = Modifier.fillMaxWidth(),
     ) { Text("▶ 全螢幕播放") }
+}
+
+// ================= 📅 課表 =================
+
+@Composable
+fun ColumnScope.TimetablePanel(host: PanelHost, today: Int = LocalDate.now().dayOfWeek.value, nowMin: Int = java.time.LocalTime.now().let { it.hour * 60 + it.minute }) {
+    val ctx = LocalContext.current
+    val cfg = remember { PetConfig.load(PetConfig.prefs(ctx)) }
+    val times = cfg.periodTimes()
+    val days = cfg.ttDays.coerceIn(5, 7)
+    var editing by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val off = PetData.classOffToday()
+    val e = editing
+    if (e != null) { CourseEditor(e.first, e.second, times.getOrNull(e.second - 1)) { editing = null }; return }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("點格子填課", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
+        Text(
+            if (off) "✓ 今天不上課" else "今天不上課", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            color = if (off) Color.White else Orange,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (off) Orange else Color.Transparent)
+                .border(1.dp, Orange, RoundedCornerShape(12.dp)).clickable {
+                    PetData.toggleClassOff(ctx)
+                    host.say(if (PetData.classOffToday()) "今天放假！不提醒上課囉 🎉" else "好，今天照常提醒上課")
+                }.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+        Row {
+            Spacer(Modifier.width(40.dp))
+            for (d in 1..days) {
+                val isToday = d == today
+                Text(
+                    Timetable.DAY_NAMES[d - 1], Modifier.weight(1f).padding(1.dp)
+                        .then(if (isToday) Modifier.border(2.dp, Orange, RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)) else Modifier)
+                        .padding(vertical = 3.dp),
+                    textAlign = TextAlign.Center, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (isToday) Orange else Muted,
+                )
+            }
+        }
+        times.forEachIndexed { i, t ->
+            val period = i + 1
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$period", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(Timetable.hhmm(t), fontSize = 9.sp, color = Muted)
+                }
+                for (d in 1..days) {
+                    val c = PetData.courses[Timetable.key(d, period)]
+                    val isToday = d == today
+                    Box(
+                        Modifier.weight(1f).height(34.dp).padding(1.dp).clip(RoundedCornerShape(4.dp))
+                            .background(if (c != null) Color(Timetable.COLORS[c.color.coerceIn(0, Timetable.COLORS.size - 1)]) else Cream.copy(alpha = 0.5f))
+                            .border(if (isToday) 1.5.dp else 0.5.dp, if (isToday) Orange else line, RoundedCornerShape(4.dp))
+                            .clickable { editing = d to period },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (c != null) Text(c.name, fontSize = 11.sp, maxLines = 1, color = Color(0xFF3A2E28), textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+    val next = Timetable.next(PetData.courses, times, today, nowMin, days, off)
+    Text(
+        when {
+            off -> "今天不上課，好好休息 😴"
+            next == null -> "今天沒有課了"
+            else -> "下一節：第 ${next.period} 節 ${next.course.name}  ${next.course.room}  ${Timetable.hhmm(next.start)}"
+        },
+        fontSize = 12.sp, color = Muted,
+    )
+}
+
+@Composable
+private fun ColumnScope.CourseEditor(day: Int, period: Int, start: Int?, done: () -> Unit) {
+    val ctx = LocalContext.current
+    val old = PetData.courses[Timetable.key(day, period)]
+    var name by remember { mutableStateOf(old?.name ?: "") }
+    var room by remember { mutableStateOf(old?.room ?: "") }
+    var teacher by remember { mutableStateOf(old?.teacher ?: "") }
+    var color by remember { mutableIntStateOf(old?.color ?: 0) }
+    Text("星期${Timetable.DAY_NAMES[day - 1]}　第 $period 節" + (start?.let { "　${Timetable.hhmm(it)}" } ?: ""), fontWeight = FontWeight.Bold)
+    OutlinedTextField(name, { name = it }, label = { Text("課名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(room, { room = it }, label = { Text("教室") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(teacher, { teacher = it }, label = { Text("老師") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("顏色", fontSize = 13.sp, modifier = Modifier.width(40.dp))
+        Timetable.COLORS.forEachIndexed { i, c ->
+            Box(
+                Modifier.size(26.dp).clip(CircleShape).background(Color(c))
+                    .border(if (i == color) 3.dp else 1.dp, if (i == color) Orange else Color.LightGray, CircleShape)
+                    .clickable { color = i },
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        TextButton(onClick = done) { Text("取消") }
+        if (old != null) TextButton(onClick = { PetData.setCourse(ctx, day, period, null); done() }) { Text("清除", color = Muted) }
+        Button(onClick = {
+            PetData.setCourse(ctx, day, period, Course(name.trim(), room.trim(), teacher.trim(), color)); done()
+        }) { Text("儲存") }
+    }
 }

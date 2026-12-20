@@ -111,7 +111,18 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             if (cfg.weather) Weather.refresh(this@PetService)
             if (!quietNow()) checkCountdownToday()
             routineTick()
+            classTick()
             main.postDelayed(this, 60_000)
+        }
+    }
+
+    // 每秒看一下手機有沒有在放音樂
+    private var musicOn = false
+    private val musicTick = object : Runnable {
+        override fun run() {
+            val on = cfg.musicNotes && runCatching { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).isMusicActive }.getOrDefault(false)
+            if (on != musicOn) { musicOn = on; kick() }
+            main.postDelayed(this, if (screenOn) 1_000 else 5_000)
         }
     }
 
@@ -156,6 +167,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             lastFrameNs = 0L
             postFrame()
             main.post(minuteTick)
+            main.post(musicTick)
             main.postDelayed(sleepTick, 3_000)
         }
         return START_STICKY
@@ -236,6 +248,20 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (nightNow() && now >= cfg.night && PetData.once(this, "night") && !quietNow()) announce("呼啊～好睏…晚安 🌙", cheer = false)
     }
 
+    /** 課表：今天的星期（1 = 週一） */
+    private fun weekday() = java.time.LocalDate.now().dayOfWeek.value
+
+    private fun nextClass(): Timetable.Slot? =
+        Timetable.next(PetData.courses, cfg.periodTimes(), weekday(), nowMin(), cfg.ttDays, PetData.classOffToday())
+
+    /** 上課前幾分鐘：寵物跳出來說下一節是什麼、在哪間教室 */
+    private fun classTick() {
+        if (cfg.ttRemind <= 0 || quietNow()) return
+        val now = nowMin()
+        val s = Timetable.due(PetData.courses, cfg.periodTimes(), weekday(), now, cfg.ttDays, cfg.ttRemind, PetData.classOffToday()) ?: return
+        if (PetData.once(this, "class${s.period}")) announce(Timetable.line(s, now))
+    }
+
     // ---- 螢幕範圍 ----
     private var screenCache = Pair(1f, 1f)
     private var screenAt = 0L
@@ -290,6 +316,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         var board: String? = null
         var boardColor = Color.WHITE
         PetData.notes.find { it.id == PetData.pinnedNote }?.let { board = it.text; boardColor = 0xFFFFF59D.toInt() }
+        if (board == null && cfg.ttBoard) nextClass()?.let { board = "下一節 ${it.course.name}"; boardColor = 0xFFD6EAFF.toInt() }
         if (board == null && PetData.holdCountdown) PetData.nearestCountdown()?.let { (c, d) ->
             board = if (d == 0L) "${c.name} 🎉" else "${c.name} ${d}天"
         }
@@ -302,6 +329,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             board = board,
             boardColor = boardColor,
             thirsty = thirsty(),
+            music = if (musicOn) cfg.musicAmount.coerceIn(0, 2) + 1 else 0,
         )
     }
 
@@ -328,7 +356,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val p = params()
 
         // 全螢幕（影片、遊戲）或播跑馬燈時整個躲起來，結束後從邊緣走回來
-        val fs = ((cfg.fullscreenHide && KeyboardWatcher.fullscreen) || MarqueeActivity.showing) && wheel == null && panel == null && sleepView == null
+        val fs = ((cfg.fullscreenHide && KeyboardWatcher.fullscreen) || MarqueeActivity.showing || GameActivity.showing) && wheel == null && panel == null && sleepView == null
         if (fs != hiddenForFullscreen) {
             hiddenForFullscreen = fs
             swingView?.visibility = if (fs) View.GONE else View.VISIBLE
@@ -349,7 +377,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (!running.value) return
         val busy = wheel != null || panel != null || sleepView != null ||
             pets.any { it.brain.state == PetState.DRAGGED || PetPainter.animated(cfg, custom, it.brain.pose(), it.deco) }
-        val wait = Pacing.delayMs(pets.map { it.brain.state }, swingPet != null, busy, fs)
+        val fx = pets.any { it.deco.music > 0 } || swingView?.anyAnimated() == true
+        val wait = Pacing.delayMs(pets.map { it.brain.state }, swingPet != null, busy, fs, fx)
         if (wait <= 0L) postFrame() else main.postDelayed(frameRunnable, wait)
     }
 
@@ -561,6 +590,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 torchT = if (holding && tt < PetPainter.TORCH_ANIM) tt else 99f,   // 開燈動畫播完就固定
                 shake = brain.shaking, swirl = brain.swirl,
                 swing = if (brain.onSwing) swingView?.angle ?: 0f else Float.NaN,
+                music = if (brain.state == PetState.TYPING || brain.state == PetState.DRAGGED) 0 else d.music,
             )
             brain.chuteSay = 0   // 開傘、降落用動畫表示，不說話
             if (brain.talkRequest) {
@@ -573,7 +603,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             if (nx != lp.x || ny != lp.y || passChanged) { lp.x = nx; lp.y = ny; safeUpdate(view, lp) }
             val pose = brain.pose()
             val key = listOf(pose, brain.facing, deco, lp.width, lp.height)
-            if (key != drawn || PetPainter.animated(cfg, custom, pose, deco)) { drawn = key; view.invalidate() }
+            if (key != drawn || PetPainter.animated(cfg, custom, pose, deco) || deco.music > 0) { drawn = key; view.invalidate() }
 
             // 睡覺時一直冒 Zzz（待機時安安靜靜）
             if (brain.state == PetState.SLEEP && !quietNow()) {
@@ -670,16 +700,48 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun showSwing(pet: Pet) {
         if (swingView != null) return
-        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val (_, ropeLen, seatW) = swingGeom(pet)
         val v = SwingView(this, density, ropeLen, seatW)
-        val w = (seatW + 2 * ropeLen * 0.2f + 24 * density).toInt()
-        val lp = overlayParams(touchable = false).apply {
-            width = w; height = (ropeLen + 10 * density).toInt()
-            x = (cx - w / 2f).toInt(); y = 0
-        }
+        val lp = overlayParams(touchable = false)
+        swingLayout(pet, v, lp)
         wm.addView(v, lp)
         swingView = v; swingLp = lp
         v.visibility = if (hiddenForFullscreen) View.GONE else View.VISIBLE
+    }
+
+    /** 鞦韆視窗的大小和位置：掛了卡片就變長，靠螢幕右邊時往左縮 */
+    private fun swingLayout(pet: Pet, v: SwingView, lp: WindowManager.LayoutParams) {
+        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val (sw, _) = screenSize()
+        val h = ropeLen + 10 * density + SwingView.cardsHeight(v.cards.size) * density
+        val inner = if (v.cards.isEmpty()) seatW else maxOf(seatW, (SwingView.CARD_W + 12) * density)
+        val w = (inner + 2 * h * 0.14f + 24 * density).coerceAtMost(sw)
+        lp.width = w.toInt(); lp.height = h.toInt()
+        lp.x = (cx - w / 2f).coerceIn(0f, (sw - w).coerceAtLeast(0f)).toInt(); lp.y = 0
+        v.pivot = cx - lp.x
+    }
+
+    private var cardsAt = -99f
+
+    /** 坐在鞦韆上：每 2 秒更新一次掛著的提醒卡 */
+    private fun refreshCards(pet: Pet, v: SwingView, clock: Float) {
+        v.t = clock
+        if (clock - cardsAt < 2f && clock >= cardsAt) return
+        cardsAt = clock
+        val now = java.time.LocalDateTime.now()
+        val nowMs = System.currentTimeMillis()
+        val nm = now.hour * 60 + now.minute
+        v.nowMin = nm
+        val cards = if (!cfg.swingCards || !pet.brain.onSwing) emptyList() else {
+            val midnight = now.toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val rs = PetData.reminders.mapNotNull { r -> (DateMath.nextFire(r, nowMs) ?: r.at).let { t -> t to r.text } }
+            SwingCards.build(nextClass(), rs, nowMs, midnight, nm)
+        }
+        if (cards != v.cards) {
+            v.cards = cards
+            val lp = swingLp ?: return
+            swingLayout(pet, v, lp); safeUpdate(v, lp)
+        }
     }
 
     private fun hideSwing() { swingView?.let { runCatching { wm.removeView(it) } }; swingView = null; swingLp = null }
@@ -700,6 +762,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             swingPet = null; pet.deco = pet.deco.copy(swing = Float.NaN); hideSwing(); return
         }
         val v = swingView ?: return
+        refreshCards(pet, v, clock)
         val a = sin(clock * 1.7f) * 7f
         v.angle = a
         val (cx, ropeLen, _) = swingGeom(pet)
@@ -720,7 +783,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun onDragStart(pet: Pet) {
         // 從鞦韆上拖下來：鞦韆留著，想放回去也可以
-        if (swingPet === pet) { swingPet = null; swingView?.angle = 0f }
+        if (swingPet === pet) {
+            swingPet = null
+            swingView?.let { v -> v.angle = 0f; v.cards = emptyList(); swingLp?.let { swingLayout(pet, v, it); safeUpdate(v, it) } }
+        }
         if (cfg.menuItems().isNotEmpty()) showZone()
         if (cfg.swing && swingPet == null) showSwing(pet)
     }
@@ -771,7 +837,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     private fun pick(item: MenuItem, who: Pet? = null) {
-        if (item == MenuItem.TORCH) setTorch(!Torch.on.value, who) else openPanel(item)
+        when (item) {
+            MenuItem.TORCH -> setTorch(!Torch.on.value, who)
+            MenuItem.GAME -> GameActivity.start(this)
+            else -> openPanel(item)
+        }
     }
 
     private fun openWheel(pet: Pet, live: Boolean = false) {

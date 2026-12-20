@@ -134,7 +134,7 @@ enum class Page(val icon: String, val title: String, val desc: String) {
     MENU("🎡", "功能輪盤", "選單區、項目與順序、決定清單、手電筒"),
     KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、動畫、點擊穿透"),
     NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
-    AUTO("🌦️", "自動反應", "睡眠提醒、電量、天氣、早晚作息、全螢幕隱藏"),
+    AUTO("🌦️", "自動反應", "睡眠提醒、課表、音樂、電量、天氣、早晚作息"),
     CHAT("💬", "對話", "名字、台詞、說話頻率"),
     APP("🌓", "App", "主題（系統／淺色／深色）、開機自動放出"),
     DATA("💾", "資料", "備份、還原、重設"),
@@ -566,6 +566,7 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boo
         IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
         DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
         SwitchRow("鞦韆", cfg.swing, "休眠時（雙擊、長按或自動待機）自己跳上右上角的鞦韆坐著；拖著寵物時也可以放上去。叫醒後跳下來") { update(cfg.copy(swing = it)) }
+        if (cfg.swing) SwitchRow("鞦韆下掛提醒卡", cfg.swingCards, "坐在鞦韆上時，下面掛今天接下來的提醒和下一節課（最多 3 張），快到時間會變橘色晃動") { update(cfg.copy(swingCards = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
 }
@@ -680,6 +681,25 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
             Hint("按「去睡了」或「今天不再提醒」今天就不會再出現；打字、看全螢幕影片時會等你結束。")
             OutlinedButton(onClick = { PetService.instance?.previewSleep() }, enabled = PetService.running.value) { Text("現在試一次") }
         }
+    }
+    Group("📅 課表") {
+        Choice("上課前提醒", Timetable.REMIND_CHOICES.map { it to (if (it == 0) "關" else "$it 分") }, cfg.ttRemind) { update(cfg.copy(ttRemind = it)) }
+        Choice("上幾天", listOf(5 to "一～五", 6 to "一～六"), cfg.ttDays) { update(cfg.copy(ttDays = it)) }
+        IntSlider("一天幾節", cfg.ttPeriods, 4..Timetable.MAX_PERIODS, " 節") { update(cfg.copy(ttPeriods = it, ttTimes = Timetable.timesCsv(Timetable.times(cfg.ttTimes, it)))) }
+        SwitchRow("舉牌顯示下一節", cfg.ttBoard, "沒有釘選便利貼時，寵物舉著「下一節 數學」") { update(cfg.copy(ttBoard = it)) }
+        var showTimes by remember { mutableStateOf(false) }
+        TextButton(onClick = { showTimes = !showTimes }) { Text(if (showTimes) "收起每節時間 ▲" else "每節開始時間 ▼") }
+        if (showTimes) {
+            val times = cfg.periodTimes()
+            times.forEachIndexed { i, t ->
+                TimeRow("第 ${i + 1} 節", t) { v -> update(cfg.copy(ttTimes = Timetable.timesCsv(times.toMutableList().also { it[i] = v }))) }
+            }
+        }
+        Hint("課表的內容從功能輪盤的「📅 課表」填；放假時在課表按「今天不上課」。")
+    }
+    Group("🎵 音樂") {
+        SwitchRow("放音樂時冒音符", cfg.musicNotes, "手機在播音樂（任何播放器）時，寵物身邊飄出像素音符。只看有沒有在播，不聽內容；打字、全螢幕時不顯示") { update(cfg.copy(musicNotes = it)) }
+        if (cfg.musicNotes) Choice("音符多寡", listOf(0 to "少", 1 to "中", 2 to "多"), cfg.musicAmount) { update(cfg.copy(musicAmount = it)) }
     }
     Group("🌙 早晚作息") {
         SwitchRow("早晚作息", cfg.routine, "早上說早安、提醒吃飯、晚上自己去睡") { update(cfg.copy(routine = it)) }

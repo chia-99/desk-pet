@@ -45,6 +45,7 @@ data class PetConfig(
     val struggle: Boolean = true,     // 抓起來會掙扎、甩出去會頭暈
     val swing: Boolean = true,        // 拖曳時右上角出現鞦韆，放上去就休息
     val chute: Boolean = true,        // 往下掉時打開降落傘（甩到轉圈時不開）
+    val swingCards: Boolean = true,   // 坐鞦韆時下面掛今天的提醒卡
     // 互動與手勢
     val tap: String = GestureAction.TALK.id,
     val doubleTap: String = GestureAction.MENU.id,
@@ -94,6 +95,15 @@ data class PetConfig(
     val dinner: Int = 18 * 60 + 30,
     val night: Int = 23 * 60,
     val fullscreenHide: Boolean = true,
+    // 音樂
+    val musicNotes: Boolean = true,   // 手機在放音樂時冒音符
+    val musicAmount: Int = 1,         // 0 少、1 中、2 多
+    // 課表
+    val ttPeriods: Int = 8,
+    val ttTimes: String = Timetable.timesCsv(Timetable.DEFAULT_TIMES),
+    val ttDays: Int = 5,              // 一～五 或 一～六
+    val ttRemind: Int = 5,            // 上課前幾分鐘提醒，0 = 關
+    val ttBoard: Boolean = false,     // 舉牌顯示下一節課
     // 睡眠提醒
     val sleepOn: Boolean = true,
     val sleepAt: Int = 23 * 60 + 30,
@@ -120,6 +130,7 @@ data class PetConfig(
     }
     /** 存輪盤項目時一併記住「目前有哪些功能」 */
     fun withMenu(items: List<MenuItem>) = copy(menu = items.joinToString(",") { it.id }, menuKnown = MenuItem.entries.joinToString(",") { it.id })
+    fun periodTimes(): List<Int> = Timetable.times(ttTimes, ttPeriods)
     fun mqRecentList(): List<String> = mqRecent.lines().filter { it.isNotBlank() }
 
     fun save(p: SharedPreferences) {
@@ -150,6 +161,8 @@ data class PetConfig(
         "weather" to weather, "battery" to battery, "batteryLow" to batteryLow, "waterGoal" to waterGoal,
         "hungry" to hungry, "routine" to routine, "morning" to morning, "lunch" to lunch, "dinner" to dinner,
         "night" to night, "fullscreenHide" to fullscreenHide,
+        "swingCards" to swingCards, "musicNotes" to musicNotes, "musicAmount" to musicAmount,
+        "ttPeriods" to ttPeriods, "ttTimes" to ttTimes, "ttDays" to ttDays, "ttRemind" to ttRemind, "ttBoard" to ttBoard,
         "sleepOn" to sleepOn, "sleepAt" to sleepAt, "sleepEvery" to sleepEvery, "sleepUntil" to sleepUntil, "sleepDays" to sleepDays, "sleepText" to sleepText,
         "chatty" to chatty, "chatFreq" to chatFreq, "name" to name, "phrases" to phrases,
         "theme" to theme, "bootStart" to bootStart, "helpSeen" to helpSeen, "onboarded" to onboarded,
@@ -199,6 +212,8 @@ data class PetConfig(
                 weather = get("weather"), battery = get("battery"), batteryLow = get("batteryLow"), waterGoal = get("waterGoal"),
                 hungry = get("hungry"), routine = get("routine"), morning = get("morning"), lunch = get("lunch"), dinner = get("dinner"),
                 night = get("night"), fullscreenHide = get("fullscreenHide"),
+                swingCards = get("swingCards"), musicNotes = get("musicNotes"), musicAmount = get("musicAmount"),
+                ttPeriods = get("ttPeriods"), ttTimes = get("ttTimes"), ttDays = get("ttDays"), ttRemind = get("ttRemind"), ttBoard = get("ttBoard"),
                 sleepOn = get("sleepOn"), sleepAt = get("sleepAt"), sleepEvery = get("sleepEvery"), sleepUntil = get("sleepUntil"), sleepDays = get("sleepDays"), sleepText = get("sleepText"),
                 chatty = get("chatty"), chatFreq = get("chatFreq"), name = get("name"), phrases = get("phrases"),
                 theme = get("theme"), bootStart = get("bootStart"), helpSeen = get("helpSeen"),
@@ -224,4 +239,6 @@ enum class MenuItem(val id: String, val icon: String, val label: String, val foc
     COUNTDOWN("countdown", "⏳", "倒數日", true),
     TORCH("torch", "🔦", "手電筒", false),
     MARQUEE("marquee", "📢", "跑馬燈", true),
+    TIMETABLE("timetable", "📅", "課表", true),
+    GAME("game", "🕹️", "小遊戲", false),
 }

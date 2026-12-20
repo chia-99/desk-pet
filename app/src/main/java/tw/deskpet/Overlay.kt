@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.DashPathEffect
 import android.view.View
+import android.text.TextUtils
+import kotlin.math.sin
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
@@ -62,7 +64,8 @@ class ZoneView(ctx: Context, private val density: Float, private val right: Bool
 
 /**
  * 掛在螢幕上緣的鞦韆：兩條繩子從頂端垂下來接一塊木板。
- * 視窗寬度留了擺動的空間；ropeLen 是頂端到木板的長度，seatW 是木板寬（剛好放得下角色）
+ * 視窗寬度留了擺動的空間；ropeLen 是頂端到木板的長度，seatW 是木板寬（剛好放得下角色）。
+ * 坐著休息時，木板下面用小繩子掛今天的提醒卡（最多 3 張），跟著一起擺。
  */
 @SuppressLint("ViewConstructor")
 class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, var seatW: Float) : View(ctx) {
@@ -71,14 +74,37 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
     /** 擺動角度（度） */
     var angle = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
+    /** 吊點在視窗裡的 x（視窗靠到螢幕邊時不在正中間） */
+    var pivot = Float.NaN
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var cards: List<SwingCard> = emptyList()
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var nowMin = 0
+    /** 秒數：快到時間的卡片晃動用 */
+    var t = 0f
     private val rope = Paint().apply { color = 0xFF8D6E63.toInt() }
     private val seat = Paint().apply { color = 0xFFA1887F.toInt() }
     private val seatDark = Paint().apply { color = 0xFF6D4C41.toInt() }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hook = Paint().apply { color = 0xFF5D4037.toInt() }
+    private val string = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9E8A7E.toInt(); strokeWidth = 1.2f * density }
+    private val cardBg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density }
+    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3A2E28.toInt(); textSize = 11.5f * density; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+
+    companion object {
+        const val CARD_W = 128f
+        const val CARD_H = 24f
+        const val CARD_GAP = 12f
+        /** 掛 n 張卡片要多高（dp） */
+        fun cardsHeight(n: Int) = if (n == 0) 0f else n * (CARD_H + CARD_GAP) + 6f
+    }
+
+    fun anyAnimated() = cards.any { SwingCards.soon(it, nowMin) }
 
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f
+        val cx = if (pivot.isNaN()) width / 2f else pivot
         val rw = 2.2f * density
         c.drawRect(cx - seatW / 2 - rw * 1.5f, 0f, cx + seatW / 2 + rw * 1.5f, 3 * density, hook)
         c.save()
@@ -93,6 +119,45 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
         c.drawRect(r - rw / 2, 0f, r + rw / 2, ropeLen, rope)
         c.drawRect(cx - seatW / 2, ropeLen, cx + seatW / 2, ropeLen + sh * 0.65f, seat)
         c.drawRect(cx - seatW / 2, ropeLen + sh * 0.65f, cx + seatW / 2, ropeLen + sh, seatDark)
+        drawCards(c, cx, ropeLen + sh)
         c.restore()
+    }
+
+    private fun drawCards(c: Canvas, cx: Float, seatBottom: Float) {
+        if (cards.isEmpty()) return
+        val d = density
+        val cw = CARD_W * d; val ch = CARD_H * d; val gap = CARD_GAP * d
+        val depth = seatBottom + cards.size * (ch + gap)
+        // 卡片太寬放不下時往螢幕內側（左邊）挪，繩子斜斜的接過去
+        val room = depth * 0.13f + 6 * d
+        val baseX = cx.coerceAtMost(width - cw / 2 - room).coerceAtLeast(cw / 2 + room)
+        var fromL = cx - seatW * 0.28f; var fromR = cx + seatW * 0.28f
+        var y = seatBottom
+        cards.forEachIndexed { i, card ->
+            val ccx = baseX + (if (i % 2 == 0) -1 else 1) * 5 * d
+            val top = y + gap
+            val soon = SwingCards.soon(card, nowMin)
+            val wig = if (soon) sin(t * 9f) * 5f else 0f
+            c.drawLine(fromL, y, ccx - cw * 0.3f, top, string)
+            c.drawLine(fromR, y, ccx + cw * 0.3f, top, string)
+            c.save()
+            c.rotate(wig, ccx, top)
+            val rect = android.graphics.RectF(ccx - cw / 2, top, ccx + cw / 2, top + ch)
+            c.drawRoundRect(rect.left + 1.5f * d, rect.top + 2 * d, rect.right + 1.5f * d, rect.bottom + 2 * d, 5 * d, 5 * d, shadow)
+            val (bg, edge) = when {
+                soon -> 0xFFFFB74D.toInt() to 0xFFE07B1F.toInt()
+                card.kind == SwingCard.CLASS -> 0xFFD6EAFF.toInt() to 0xFF3F7FD8.toInt()
+                else -> 0xFFFFF59D.toInt() to 0xFFD4B93C.toInt()
+            }
+            cardBg.color = bg; cardEdge.color = edge
+            c.drawRoundRect(rect, 5 * d, 5 * d, cardBg)
+            c.drawRoundRect(rect, 5 * d, 5 * d, cardEdge)
+            val icon = if (card.kind == SwingCard.CLASS) "📘 " else "⏰ "
+            val label = TextUtils.ellipsize(icon + card.text, android.text.TextPaint(text), cw - 12 * d, TextUtils.TruncateAt.END).toString()
+            c.drawText(label, rect.left + 6 * d, rect.centerY() + text.textSize * 0.36f, text)
+            c.restore()
+            fromL = ccx - cw * 0.3f; fromR = ccx + cw * 0.3f
+            y = top + ch
+        }
     }
 }

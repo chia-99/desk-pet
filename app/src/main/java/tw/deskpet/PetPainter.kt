@@ -31,6 +31,7 @@ data class Deco(
     val shake: Boolean = false,      // 被抓著用力甩：兩邊畫速度線
     val swirl: Float = Float.NaN,    // 被抓著繞圈：轉圈軌跡的角度（度）
     val swing: Float = Float.NaN,    // 坐在鞦韆上：跟著鞦韆擺的角度（度），以腳底為支點
+    val music: Int = 0,              // 手機在放音樂：冒音符，0 = 沒有，1–3 = 少／中／多
 )
 
 /** 畫出寵物：內建螃蟹或使用者自己的圖片，懸浮視窗和設定頁預覽共用 */
@@ -131,6 +132,7 @@ object PetPainter {
                 canvas.restore()
             }
             if (pose != Pose.PARA) deco.board?.let { drawBoard(canvas, it, deco.boardColor, left + px, top, 14 * px, 3.4f * px) }
+            if (deco.music > 0) drawNotes(canvas, w, top, px, t, deco.music)
         } else {
             val px = min(w / GW, h / GH)
             val left = (w - px * GW) / 2
@@ -143,6 +145,8 @@ object PetPainter {
                 drawOnWall(canvas, pose, w, top, px, body, facing, sp)
                 return
             }
+            // 音符畫在身體後面：從寵物背後冒出來往上飄
+            if (deco.music > 0) drawNotes(canvas, w, top, px, t, deco.music)
             canvas.save()
             // 拎著時以頭頂為支點擺盪；甩出去時繞身體中心轉
             // 企鵝走路左右搖擺
@@ -183,6 +187,37 @@ object PetPainter {
         if (pose == Pose.CLIMB_SLEEP) {
             zPaint.textSize = 3f * px
             canvas.drawText("z", cx - facing * 6f * px, top + 3f * px, zPaint)
+        }
+    }
+
+    /** 像素音符：♪（一個符頭）和 ♫（兩個符頭連在一起） */
+    private val NOTE1 = listOf(".XX.", ".X.X", ".X..", "XX..", "XX..")
+    private val NOTE2 = listOf(".XXXX", ".X..X", ".X..X", "XX.XX", "XX.XX")
+    private val NOTE_COLORS = listOf(0xFFFFC928, 0xFFEC6FA0, 0xFF29B6F6, 0xFF7CB342).map { it.toInt() }
+    private val notePaint by lazy { Paint() }
+
+    /**
+     * 放音樂：音符從寵物兩側輪流往上飄、慢慢變淡。
+     * 只跟時間有關（不用記粒子），amount 1–3 決定同時幾顆。
+     */
+    private fun drawNotes(canvas: Canvas, w: Float, top: Float, px: Float, t: Float, amount: Int) {
+        val n = amount + 1
+        val life = 2.2f
+        val s = px * 0.55f
+        for (k in 0 until n) {
+            val ph = (t / life + k.toFloat() / n) % 1f
+            val idx = ((t / life + k.toFloat() / n).toInt() + k) % 4
+            val side = if ((idx + k) % 2 == 0) -1 else 1
+            val x0 = w / 2 + side * (6.5f + (idx % 2) * 1.2f) * px
+            val x = x0 + sin(ph * 6.28f + k) * 1.2f * px
+            val y = top + (9f - ph * 6.2f) * px
+            notePaint.color = NOTE_COLORS[idx]
+            notePaint.alpha = (255 * ((1f - ph) / 0.4f).coerceIn(0f, 1f) * (ph * 6f).coerceAtMost(1f)).toInt()
+            val shape = if (idx % 2 == 0) NOTE1 else NOTE2
+            for ((r, row) in shape.withIndex()) for ((c, ch) in row.withIndex()) if (ch == 'X') {
+                val l = x + (c - row.length / 2f) * s; val tp = y + (r - 5) * s
+                canvas.drawRect(l, tp, l + s, tp + s, notePaint)
+            }
         }
     }
 
