@@ -329,7 +329,7 @@ class LogicTest {
 
     @Test fun newMenuItemsAppearForOldUsers() {
         val old = PetConfig(menu = "calc,water", menuKnown = PetConfig.LEGACY_MENU)
-        assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE), old.menuItems())
+        assertEquals(listOf(MenuItem.CALC, MenuItem.WATER, MenuItem.TORCH, MenuItem.MARQUEE, MenuItem.TIMETABLE, MenuItem.GAME), old.menuItems())
         val saved = old.withMenu(listOf(MenuItem.CALC))
         assertEquals(listOf(MenuItem.CALC), saved.menuItems())   // 自己拿掉的不會又跑回來
     }
@@ -447,5 +447,104 @@ class LogicTest {
         assertEquals(listOf("待機與鞦韆"), Manual.search("鞦韆").map { it.title }.filter { it == "待機與鞦韆" })
         assertEquals(Manual.SECTIONS, Manual.search("  "))
         assertTrue(Manual.search("找不到的字xyz").isEmpty())
+    }
+
+    // ---- v1.7 ----
+
+    @Test fun timetableTimesAndNext() {
+        assertEquals(listOf(490, 550, 610, 670, 790, 850, 910, 970), Timetable.times("", 8))
+        assertEquals(listOf(480, 540, 600), Timetable.times("480,540,600,660", 3))
+        assertEquals(1030, Timetable.times("", 9)[8])          // 多出來的節往後加 60 分
+        val c = mapOf(Timetable.key(3, 2) to Course("數學", "302"), Timetable.key(3, 5) to Course("英文"))
+        val t = Timetable.times("", 8)
+        assertEquals(2, Timetable.next(c, t, 3, 8 * 60, 5)!!.period)
+        assertEquals(5, Timetable.next(c, t, 3, 10 * 60, 5)!!.period)
+        assertNull(Timetable.next(c, t, 3, 14 * 60, 5))                  // 今天沒課了
+        assertNull(Timetable.next(c, t, 3, 8 * 60, 5, off = true))       // 今天不上課
+        assertNull(Timetable.next(c, t, 6, 8 * 60, 5))                   // 週六不上課
+        // 上課前 5 分鐘提醒：9:05 → 第 2 節（9:10）
+        val due = Timetable.due(c, t, 3, 9 * 60 + 5, 5, 5)!!
+        assertEquals(2, due.period)
+        assertEquals("📘 5 分鐘後上課 數學 302 教室", Timetable.line(due, 9 * 60 + 5))
+        assertNull(Timetable.due(c, t, 3, 9 * 60 + 4, 5, 5))             // 還太早
+        assertNull(Timetable.due(c, t, 3, 9 * 60 + 10, 5, 5))            // 已經開始
+        assertNull(Timetable.due(c, t, 3, 9 * 60 + 5, 5, 0))             // 提醒關掉
+        assertEquals("📘 3 分鐘後上課 英文", Timetable.line(Timetable.due(c, t, 3, 13 * 60 + 7, 5, 10)!!, 13 * 60 + 7))
+    }
+
+    @Test fun swingCardsTodayOnly() {
+        val now = 1_000_000_000L
+        val mid = now + 3 * 3600_000L
+        val rs = listOf(now + 3600_000L to "交報告", now + 600_000L to "喝水", now - 1 to "過去的", mid + 10 to "明天的", now + 7200_000L to "健身")
+        val cards = SwingCards.build(null, rs, now, mid, 600)
+        assertEquals(listOf("喝水", "交報告", "健身"), cards.map { it.text.substringAfter(" ") })
+        assertEquals(610, cards[0].at)
+        assertTrue(SwingCards.soon(SwingCard("x", 604, 0), 600))
+        assertTrue(!SwingCards.soon(SwingCard("x", 606, 0), 600))
+        val withClass = SwingCards.build(Timetable.Slot(3, 610, Course("數學", "302")), rs, now, mid, 600)
+        assertEquals(3, withClass.size)
+        assertEquals(SwingCard.CLASS, withClass[0].kind)
+        assertEquals("第3節 數學 302", withClass[0].text)
+        assertEquals("一二三四五六七八九十…", SwingCards.clip("一二三四五六七八九十十一"))
+    }
+
+    @Test fun climbGameBouncesAndScores() {
+        // 簡單的自動玩家可以爬好幾層，分數就是爬到的層數
+        val g = demoClimb(180f, 25f)
+        assertTrue("floor=${g.floor}", g.floor >= 10)
+        // 什麼都不做：一直在地板上彈，畫面往上捲過去就結束
+        val idle = ClimbGame(180f, 1)
+        var t = 0f
+        while (!idle.over && t < 120f) { idle.tick(1 / 60f, 0); t += 1 / 60f }
+        assertTrue(idle.over)
+        assertTrue(ClimbGame.Event.OVER in idle.events)
+        // 一般彈跳要跳得到下一階
+        val h = ClimbGame.BOUNCE * ClimbGame.BOUNCE / (2 * ClimbGame.G)
+        assertTrue(h > ClimbGame.GAP * 1.3f)
+        // 越玩越快
+        assertTrue(g.scrollSpeed() > ClimbGame(180f, 2).scrollSpeed())
+    }
+
+    @Test fun climbGameSpikeHurts() {
+        val g = ClimbGame(180f, 5)
+        // 把地板換成尖刺：踩到扣一顆心，之後 1 秒內不會再扣
+        val floor = g.steps.first()
+        g.steps[0] = ClimbGame.Step(0, floor.x, floor.y, floor.w, ClimbGame.Kind.SPIKE)
+        var t = 0f
+        while (g.hp == ClimbGame.MAX_HP && t < 5f) { g.tick(1 / 60f, 0); t += 1 / 60f }
+        assertEquals(ClimbGame.MAX_HP - 1, g.hp)
+        assertTrue(ClimbGame.Event.HURT in g.events)
+    }
+
+    @Test fun gameRewardAndHiScores() {
+        assertEquals(0, GameReward.points(9))
+        assertEquals(3, GameReward.points(35))
+        assertEquals(5, GameReward.points(200))
+        assertEquals(2, GameReward.grant(50, 13))            // 一天最多 15
+        assertEquals(0, GameReward.grant(50, 15))
+        val (l1, r1) = GameReward.insert(listOf(30, 20, 10), 25)
+        assertEquals(listOf(30, 25, 20, 10), l1); assertEquals(1, r1)
+        val (l2, r2) = GameReward.insert(listOf(50, 40, 30, 20, 10), 5)
+        assertEquals(listOf(50, 40, 30, 20, 10), l2); assertEquals(-1, r2)
+        assertEquals(0, GameReward.insert(listOf(50, 40, 30, 20, 10), 60).second)
+        assertEquals(-1, GameReward.insert(emptyList(), 0).second)
+    }
+
+    @Test fun musicNotesPaceSlowly() {
+        val rest = listOf(PetState.IDLE)
+        assertEquals(Pacing.REST_MS, Pacing.delayMs(rest, false, false, false))
+        assertEquals(Pacing.FX_MS, Pacing.delayMs(rest, false, false, false, fx = true))
+        assertEquals(Pacing.SWING_MS, Pacing.delayMs(rest, true, false, false, fx = true))
+        assertEquals(Pacing.HIDDEN_MS, Pacing.delayMs(rest, false, false, true, fx = true))
+        // 音符不算「一直重畫」的動畫（不會跑滿幀）
+        assertTrue(!PetPainter.animated(PetConfig(), null, Pose.IDLE_A, Deco(music = 2)))
+    }
+
+    @Test fun v17MenuItemsAppear() {
+        val old = PetConfig(menu = "remind,calc", menuKnown = "remind,calc,note,decide,water,feed,countdown,torch,marquee")
+        val items = old.menuItems()
+        assertTrue(MenuItem.TIMETABLE in items)
+        assertTrue(MenuItem.GAME in items)
+        assertEquals(8, PetConfig().periodTimes().size)
     }
 }

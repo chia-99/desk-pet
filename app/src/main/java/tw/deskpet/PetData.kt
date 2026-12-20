@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
@@ -99,6 +100,14 @@ object PetData {
     var glasses by mutableStateOf(false)
     var scarf by mutableStateOf(false)
     var celebrated by mutableStateOf("")
+    /** 課表：key = "星期-節次"（例如 "3-2"） */
+    val courses = mutableStateMapOf<String, Course>()
+    /** 按了「今天不上課」的日期 */
+    var noClassDate by mutableStateOf("")
+    /** 小遊戲：前 5 名分數、今天拿了多少親密度 */
+    val hiScores = mutableStateListOf<Int>()
+    var gameDate by mutableStateOf("")
+    var gameGiven by mutableIntStateOf(0)
 
     fun today(): String = LocalDate.now().toString()
     val waterCups: Int get() = if (waterDate == today()) waterCupsRaw else 0
@@ -147,6 +156,17 @@ object PetData {
         glasses = p.getBoolean("glasses", false)
         scarf = p.getBoolean("scarf", false)
         celebrated = p.getString("celebrated", "") ?: ""
+        runCatching {
+            val o = JSONObject(p.getString("courses", "{}"))
+            o.keys().forEach { k ->
+                val c = o.getJSONObject(k)
+                courses[k] = Course(c.getString("name"), c.optString("room"), c.optString("teacher"), c.optInt("color"))
+            }
+            val h = JSONArray(p.getString("hiScores", "[]")); for (i in 0 until h.length()) hiScores += h.getInt(i)
+        }
+        noClassDate = p.getString("noClassDate", "") ?: ""
+        gameDate = p.getString("gameDate", "") ?: ""
+        gameGiven = p.getInt("gameGiven", 0)
     }
 
     fun save(ctx: Context) {
@@ -180,6 +200,13 @@ object PetData {
             .putBoolean("glasses", glasses)
             .putBoolean("scarf", scarf)
             .putString("celebrated", celebrated)
+            .putString("courses", JSONObject().apply {
+                courses.forEach { (k, c) -> put(k, JSONObject().put("name", c.name).put("room", c.room).put("teacher", c.teacher).put("color", c.color)) }
+            }.toString())
+            .putString("noClassDate", noClassDate)
+            .putString("hiScores", JSONArray(hiScores.toList()).toString())
+            .putString("gameDate", gameDate)
+            .putInt("gameGiven", gameGiven)
             .apply()
     }
 
@@ -222,7 +249,29 @@ object PetData {
     /** 重新從儲存讀一次（匯入備份後用） */
     fun reload(ctx: Context) {
         reminders.clear(); notes.clear(); countdowns.clear(); decideLists.clear(); drawn.clear(); routineDone.clear()
+        courses.clear(); hiScores.clear()
         loaded = false; load(ctx)
+    }
+
+    // ---- 課表 ----
+    fun setCourse(ctx: Context, day: Int, period: Int, c: Course?) {
+        val k = Timetable.key(day, period)
+        if (c == null || c.name.isBlank()) courses.remove(k) else courses[k] = c
+        save(ctx)
+    }
+    fun classOffToday() = noClassDate == today()
+    fun toggleClassOff(ctx: Context) { noClassDate = if (classOffToday()) "" else today(); save(ctx) }
+
+    // ---- 小遊戲 ----
+    /** 一場結束：記分數、加親密度。回傳 (名次 0–4 或 -1, 加了幾點) */
+    fun gameOver(ctx: Context, floor: Int): Pair<Int, Int> {
+        val (list, rank) = GameReward.insert(hiScores.toList(), floor)
+        hiScores.clear(); hiScores += list
+        if (gameDate != today()) { gameDate = today(); gameGiven = 0 }
+        val add = GameReward.grant(floor, gameGiven)
+        gameGiven += add; affection += add
+        save(ctx)
+        return rank to add
     }
 
     fun addNote(ctx: Context, text: String) {

@@ -12,8 +12,8 @@ android {
         applicationId = "tw.deskpet"
         minSdk = 26          // TYPE_APPLICATION_OVERLAY 從 Android 8 開始
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6"
+        versionCode = 10
+        versionName = "1.7"
     }
 
     // 正式簽章：GitHub 自動打包時從 Secret 還原金鑰（DESKPET_KEYSTORE 指到檔案）；
