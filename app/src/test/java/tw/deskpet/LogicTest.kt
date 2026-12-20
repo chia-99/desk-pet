@@ -333,4 +333,67 @@ class LogicTest {
         val saved = old.withMenu(listOf(MenuItem.CALC))
         assertEquals(listOf(MenuItem.CALC), saved.menuItems())   // 自己拿掉的不會又跑回來
     }
+
+    @Test fun sleepRemindSchedule() {
+        val start = 23 * 60 + 30; val end = 60
+        val t = { d: Int, h: Int, m: Int -> java.time.LocalDateTime.of(2026, 12, d, h, m) }
+        // 12/20 是星期日
+        assertTrue(!SleepRemind.due(t(20, 23, 0), start, end, SleepRemind.ALL_DAYS, "", 0))
+        assertTrue(SleepRemind.due(t(20, 23, 30), start, end, SleepRemind.ALL_DAYS, "", 0))
+        assertTrue(SleepRemind.due(t(21, 0, 40), start, end, SleepRemind.ALL_DAYS, "", 0))     // 跨午夜
+        assertTrue(!SleepRemind.due(t(21, 1, 0), start, end, SleepRemind.ALL_DAYS, "", 0))
+        // 凌晨算前一天：星期日晚上的時段
+        assertEquals(LocalDate.of(2026, 12, 20), SleepRemind.sleepDay(t(21, 0, 40), start, end))
+        val sundayOnly = 1 shl 6
+        assertTrue(SleepRemind.due(t(21, 0, 40), start, end, sundayOnly, "", 0))
+        assertTrue(!SleepRemind.due(t(21, 23, 40), start, end, sundayOnly, "", 0))
+        // 跳出來以後每 15 分鐘一次
+        val (done, next) = SleepRemind.afterShow(t(20, 23, 30), start, end, 15, "")
+        assertEquals("", done)
+        assertTrue(!SleepRemind.due(t(20, 23, 40), start, end, SleepRemind.ALL_DAYS, done, next))
+        assertTrue(SleepRemind.due(t(20, 23, 45), start, end, SleepRemind.ALL_DAYS, done, next))
+        // 只提醒一次
+        val once = SleepRemind.afterShow(t(20, 23, 30), start, end, 0, "")
+        assertTrue(!SleepRemind.due(t(21, 0, 30), start, end, SleepRemind.ALL_DAYS, once.first, once.second))
+        // 再 15 分鐘（就算設成只提醒一次）
+        val sn = SleepRemind.snooze(t(20, 23, 31), 0)
+        assertTrue(SleepRemind.due(t(20, 23, 46), start, end, SleepRemind.ALL_DAYS, sn.first, sn.second))
+        // 今天不再提醒：凌晨也不會，明天晚上照常
+        val sk = SleepRemind.skipToday(t(20, 23, 31), start, end)
+        assertTrue(!SleepRemind.due(t(21, 0, 50), start, end, SleepRemind.ALL_DAYS, sk.first, sk.second))
+        assertTrue(SleepRemind.due(t(21, 23, 30), start, end, SleepRemind.ALL_DAYS, sk.first, sk.second))
+    }
+
+    @Test fun leapToCenterThenFall() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 100f; y = 1945f }
+        b.tick(1 / 60f, 1080f, 2000f, dragP)
+        b.leapTo(540f, 800f, PetBrain.LEAP_ALERT, 0.8f)
+        var top = 2000f
+        repeat(60) { b.tick(1 / 60f, 1080f, 2000f, dragP); top = minOf(top, b.y) }
+        assertEquals(PetState.ALERT, b.state)
+        assertEquals(540f, b.x + b.w / 2, 0.5f); assertEquals(800f, b.y + b.h / 2, 0.5f)
+        assertTrue(top < 800f - b.h / 2)                       // 拋物線：中途比終點高
+        b.w = 160f; b.h = 110f                                  // 放大兩倍也停在原地
+        repeat(120) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertEquals(PetState.ALERT, b.state)
+        b.poke(); assertEquals(PetState.ALERT, b.state)
+        b.dismissAlert()
+        repeat(60 * 15) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertTrue(b.y > 1800f)
+    }
+
+    @Test fun leapOntoSwing() {
+        val b = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 100f; y = 1945f }
+        b.leapTo(950f, 60f, PetBrain.LEAP_PERCH, 0.9f)
+        assertTrue(b.leapingToSwing)
+        repeat(30) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        b.retarget(960f, 62f)                                   // 鞦韆在擺
+        repeat(40) { b.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertEquals(PetState.STANDBY, b.state); assertTrue(b.onSwing)
+        assertEquals(960f, b.x + b.w / 2, 0.5f)
+        val c = PetBrain(Random(1)).apply { w = 80f; h = 55f; x = 500f; y = 700f }
+        c.leapTo(540f, 1972.5f, PetBrain.LEAP_STANDBY, 0.6f)
+        repeat(60) { c.tick(1 / 60f, 1080f, 2000f, dragP) }
+        assertEquals(PetState.STANDBY, c.state); assertTrue(!c.onSwing)
+    }
 }

@@ -106,7 +106,7 @@ enum class Page(val icon: String, val title: String, val desc: String) {
     MENU("🎡", "功能輪盤", "選單區、項目與順序、決定清單、手電筒"),
     KEYBOARD("⌨️", "鍵盤模式", "位置、縮小比例、動畫、點擊穿透"),
     NOTIFY("🔔", "通知與提醒", "提醒音效、勿擾時段、精確鬧鐘"),
-    AUTO("🌦️", "自動反應", "電量、天氣、早晚作息、全螢幕隱藏"),
+    AUTO("🌦️", "自動反應", "睡眠提醒、電量、天氣、早晚作息、全螢幕隱藏"),
     CHAT("💬", "對話", "名字、台詞、說話頻率"),
     APP("🌓", "App", "主題（系統／淺色／深色）、開機自動放出"),
     DATA("💾", "資料", "備份、還原、重設"),
@@ -138,7 +138,7 @@ fun SettingsApp(
                 null -> HomePage(cfg, canDraw, askOverlay) { page = it }
                 Page.LOOK -> LookPage(cfg, update)
                 Page.BEHAVE -> BehavePage(cfg, update)
-                Page.GESTURE -> GesturePage(cfg, update)
+                Page.GESTURE -> GesturePage(cfg, update, a11yOn, openA11y)
                 Page.MENU -> MenuPage(cfg, update)
                 Page.KEYBOARD -> KeyboardPage(cfg, update, a11yOn, openA11y)
                 Page.NOTIFY -> NotifyPage(cfg, update, exactOk)
@@ -294,6 +294,19 @@ private fun DropRow(label: String, options: List<Pair<String, String>>, selected
     }
 }
 
+/** 星期幾：一 … 日，可以複選 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DaysRow(days: Int, onChange: (Int) -> Unit) {
+    Label("哪幾天")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { i, d ->
+            val on = days and (1 shl i) != 0
+            FilterChip(on, { val n = days xor (1 shl i); if (n != 0) onChange(n) }, label = { Text(d) })
+        }
+    }
+}
+
 /** 時間：時、分各一組 − ＋ */
 @Composable
 private fun TimeRow(label: String, minutes: Int, onChange: (Int) -> Unit) {
@@ -405,7 +418,7 @@ private fun BehavePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
 }
 
 @Composable
-private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
+private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolean, openA11y: () -> Unit) {
     Group("手勢") {
         DropRow("單擊", GESTURES, cfg.tap) { update(cfg.copy(tap = it)) }
         DropRow("雙擊", GESTURES, cfg.doubleTap) { update(cfg.copy(doubleTap = it)) }
@@ -416,9 +429,17 @@ private fun GesturePage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     Group("待機模式") {
         Hint("待機時寵物變半透明、停在原地，不說話也不亂跑，提醒時間到才會醒來。")
         IntSlider("待機透明度", cfg.standbyAlpha, 10..80, "%") { update(cfg.copy(standbyAlpha = it)) }
-        DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
-        SwitchRow("待機時點擊穿透", cfg.standbyPass, "點牠會點到底下的 App；要從通知列的「叫醒」喚醒") { update(cfg.copy(standbyPass = it)) }
-        SwitchRow("鞦韆", cfg.swing, "拖著寵物時右上角會掛出一個鞦韆，放上去就坐著休息（待機），叫醒後再跳下來") { update(cfg.copy(swing = it)) }
+        Choice("休眠時點擊", listOf(0 to "單擊穿透、雙擊喚醒", 1 to "全部穿透", 2 to "不穿透"), cfg.standbyTap) { update(cfg.copy(standbyTap = it)) }
+        when (cfg.standbyTap) {
+            0 -> {
+                Hint("點一下會傳到底下的 App（晚約 0.3 秒），連點兩下叫醒。只有點一下會穿透，滑動、長按不會。")
+                A11yStatus(a11yOn, openA11y)
+                if (a11yOn) Hint("如果點了沒有穿透：到無障礙設定把「桌寵」關掉再打開一次，讓它可以「執行手勢」。")
+            }
+            1 -> Hint("點牠會點到底下的 App；要從通知列的「叫醒」喚醒。")
+            else -> DropRow("喚醒方式", listOf("double" to "雙擊", "single" to "單擊"), if (cfg.wakeDouble) "double" else "single") { update(cfg.copy(wakeDouble = it == "double")) }
+        }
+        SwitchRow("鞦韆", cfg.swing, "休眠時（雙擊、長按或自動待機）自己跳上右上角的鞦韆坐著；拖著寵物時也可以放上去。叫醒後跳下來") { update(cfg.copy(swing = it)) }
         IntSlider("閒置多久自動待機", cfg.autoStandby, 0..60, step = 5, show = { if (it == 0) "關閉" else "$it 分" }) { update(cfg.copy(autoStandby = it)) }
     }
 }
@@ -521,6 +542,19 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
     val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         update(cfg.copy(weather = ok)); if (ok) Weather.refresh(ctx, force = true)
     }
+    Group("🌙 睡眠提醒") {
+        SwitchRow("睡眠提醒", cfg.sleepOn, "時間到了跳到畫面中間、放大提醒你去睡覺") { update(cfg.copy(sleepOn = it)) }
+        if (cfg.sleepOn) {
+            TimeRow("提醒時間", cfg.sleepAt) { update(cfg.copy(sleepAt = it)) }
+            Choice("之後每隔", SleepRemind.INTERVALS.map { it to (if (it == 0) "不再提醒" else "$it 分") }, cfg.sleepEvery) { update(cfg.copy(sleepEvery = it)) }
+            if (cfg.sleepEvery > 0) TimeRow("提醒到幾點", cfg.sleepUntil) { update(cfg.copy(sleepUntil = it)) }
+            DaysRow(cfg.sleepDays) { update(cfg.copy(sleepDays = it)) }
+            var t by remember(cfg.sleepText) { mutableStateOf(cfg.sleepText) }
+            OutlinedTextField(t, { t = it; if (it.isNotBlank()) update(cfg.copy(sleepText = it)) }, label = { Text("提醒的話") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Hint("按「去睡了」或「今天不再提醒」今天就不會再出現；打字、看全螢幕影片時會等你結束。")
+            OutlinedButton(onClick = { PetService.instance?.previewSleep() }, enabled = PetService.running.value) { Text("現在試一次") }
+        }
+    }
     Group("🌙 早晚作息") {
         SwitchRow("早晚作息", cfg.routine, "早上說早安、提醒吃飯、晚上自己去睡") { update(cfg.copy(routine = it)) }
         if (cfg.routine) {
@@ -576,7 +610,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
     }
     Group("關於") {
-        Text("桌寵 v1.4")
+        Text("桌寵 v1.5")
     }
 }
 

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.activity.ComponentActivity
@@ -185,5 +187,28 @@ class PanelShotsTest {
             }
         }
         styles.forEachIndexed { i, s -> st.value = s; rule.waitForIdle(); save(grab(), "marquee_$i") }
+    }
+
+    @Test fun sleepAlert() {
+        if (System.getProperty("shots") == null) return
+        val cfg = PetConfig(species = "penguin", color = 0xFF29B6F6.toInt())
+        val darkState = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            val dark = darkState.value
+                PetTheme(dark) {
+                    Box(Modifier.size(393.dp, 800.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                        androidx.compose.ui.graphics.Color(0xFF2C3550), androidx.compose.ui.graphics.Color(0xFF141A2B))))) {
+                        androidx.compose.runtime.key(dark) { SleepAlert("23:30 了，該睡覺囉 🌙", 301.dp, 411.dp, 15, dark, {}, {}, {}) }
+                        androidx.compose.foundation.Canvas(Modifier.padding(start = 96.5.dp, top = 261.dp).size(200.dp, 150.dp)) {
+                            drawIntoCanvas { PetPainter.draw(it.nativeCanvas, cfg, null, Pose.IDLE_A, size.width, size.height, -1, 0f, Deco()) }
+                        }
+                    }
+                }
+        }
+        for (dark in listOf(false, true)) {
+            darkState.value = dark
+            rule.mainClock.advanceTimeBy(1500)
+            save(grab(), if (dark) "sleep_alert_dark" else "sleep_alert")
+        }
     }
 }
