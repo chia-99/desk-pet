@@ -104,6 +104,10 @@ object PetData {
     val courses = mutableStateMapOf<String, Course>()
     /** 按了「今天不上課」的日期 */
     var noClassDate by mutableStateOf("")
+    /** 作業（完成的隔天自動清掉） */
+    val homework = mutableStateListOf<Homework>()
+    /** 🗒️ 記事上次停在哪個分頁：0 提醒、1 便利貼、2 倒數 */
+    var memoTab by mutableIntStateOf(0)
     /** 小遊戲：快跑前 5 名（公尺）、今天拿了多少親密度、掛機進度 */
     val runnerTop = mutableStateListOf<Int>()
     var idleSave by mutableStateOf("")
@@ -171,6 +175,8 @@ object PetData {
         gameGiven = p.getInt("gameGiven", 0)
         idleSave = p.getString("idleSave", "") ?: ""
         idleSeen = p.getLong("idleSeen", 0L)
+        homework += HomeworkLogic.prune(HomeworkLogic.decode(p.getString("homework", "") ?: ""), LocalDate.now())
+        memoTab = p.getInt("memoTab", 0)
     }
 
     fun save(ctx: Context) {
@@ -213,6 +219,8 @@ object PetData {
             .putLong("idleSeen", idleSeen)
             .putString("gameDate", gameDate)
             .putInt("gameGiven", gameGiven)
+            .putString("homework", HomeworkLogic.encode(homework))
+            .putInt("memoTab", memoTab)
             .apply()
     }
 
@@ -255,7 +263,7 @@ object PetData {
     /** 重新從儲存讀一次（匯入備份後用） */
     fun reload(ctx: Context) {
         reminders.clear(); notes.clear(); countdowns.clear(); decideLists.clear(); drawn.clear(); routineDone.clear()
-        courses.clear(); runnerTop.clear()
+        courses.clear(); runnerTop.clear(); homework.clear()
         loaded = false; load(ctx)
     }
 
@@ -266,6 +274,22 @@ object PetData {
         save(ctx)
     }
     fun classOffToday() = noClassDate == today()
+
+    // ---- 作業 ----
+    fun addHomework(ctx: Context, h: Homework) { homework += h; save(ctx) }
+    fun removeHomework(ctx: Context, h: Homework) { homework.removeAll { it.id == h.id }; save(ctx) }
+    /** 打勾／取消打勾 */
+    fun toggleHomework(ctx: Context, h: Homework) {
+        val i = homework.indexOfFirst { it.id == h.id }
+        if (i < 0) return
+        homework[i] = h.copy(done = if (h.done == null) LocalDate.now() else null)
+        save(ctx)
+    }
+    /** 每天清一次已完成的 */
+    fun pruneHomework(ctx: Context) {
+        val keep = HomeworkLogic.prune(homework.toList(), LocalDate.now())
+        if (keep.size != homework.size) { homework.clear(); homework += keep; save(ctx) }
+    }
     fun toggleClassOff(ctx: Context) { noClassDate = if (classOffToday()) "" else today(); save(ctx) }
 
     // ---- 小遊戲 ----

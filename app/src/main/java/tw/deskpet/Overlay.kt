@@ -63,6 +63,40 @@ class ZoneView(ctx: Context, private val density: Float, private val right: Bool
 }
 
 /**
+ * 寵物收起來時露在螢幕側邊的「輪盤把手」：一個圓只露出約 1/3，裡面有 🧰。
+ * 視窗就是露出來的那一塊；圓心在螢幕外面。
+ */
+@SuppressLint("ViewConstructor")
+class HandleView(ctx: Context, private val density: Float) : View(ctx) {
+    var right = true
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var hot = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * density
+        pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
+    }
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    override fun onDraw(c: Canvas) {
+        val r = height / 2f
+        val ccx = if (right) r else width - r
+        val rr = r - ring.strokeWidth
+        fill.color = if (hot) 0xF0D9622B.toInt() else 0xD0D9622B.toInt()
+        c.drawCircle(ccx, r, rr, fill)
+        c.drawCircle(ccx, r, rr, ring)
+        // 小小的 2×2 格子（工具輪盤的樣子）；自己畫，舊手機沒有 🧰 表情符號
+        val s = width * 0.2f; val gap = width * 0.08f
+        val ix = width * (if (right) 0.55f else 0.45f)
+        for (i in 0..1) for (j in 0..1) {
+            val x = ix - s - gap / 2 + i * (s + gap); val y = r - s - gap / 2 + j * (s + gap)
+            c.drawRoundRect(x, y, x + s, y + s, s * 0.3f, s * 0.3f, icon)
+        }
+    }
+}
+
+/**
  * 掛在螢幕上緣的鞦韆：兩條繩子從頂端垂下來接一塊木板。
  * 視窗寬度留了擺動的空間；ropeLen 是頂端到木板的長度，seatW 是木板寬（剛好放得下角色）。
  * 坐著休息時，木板下面用小繩子掛今天的提醒卡（最多 3 張），跟著一起擺。
@@ -163,12 +197,13 @@ class SwingView(ctx: Context, private val density: Float, var ropeLen: Float, va
             val (bg, edge) = when {
                 soon -> 0xFFFFB74D.toInt() to 0xFFE07B1F.toInt()
                 card.kind == SwingCard.CLASS -> 0xFFD6EAFF.toInt() to 0xFF3F7FD8.toInt()
+                card.kind == SwingCard.HOMEWORK -> 0xFFDDF3DC.toInt() to 0xFF4C9A4A.toInt()
                 else -> 0xFFFFF59D.toInt() to 0xFFD4B93C.toInt()
             }
             cardBg.color = bg; cardEdge.color = edge
             c.drawRoundRect(rect, 5 * d, 5 * d, cardBg)
             c.drawRoundRect(rect, 5 * d, 5 * d, cardEdge)
-            val icon = if (card.kind == SwingCard.CLASS) "📘 " else "⏰ "
+            val icon = when (card.kind) { SwingCard.CLASS -> "📘 "; SwingCard.HOMEWORK -> "📚 "; else -> "⏰ " }
             val label = TextUtils.ellipsize(icon + card.text, android.text.TextPaint(text), cw - 12 * d, TextUtils.TruncateAt.END).toString()
             c.drawText(label, rect.left + 6 * d, rect.centerY() + text.textSize * 0.36f, text)
             c.restore()

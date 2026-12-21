@@ -39,6 +39,22 @@ object Reminders {
         }
     }
 
+    /** 寵物收起來時（沒有寵物可以說話）：改發一則通知 */
+    fun notifyText(ctx: Context, text: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "提醒", NotificationManager.IMPORTANCE_HIGH))
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val lines = text.lines()
+        nm.notify(9000 + (text.hashCode() and 0xFFF), Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pet)
+            .setContentTitle(lines.first())
+            .setContentText(lines.drop(1).joinToString("、").ifEmpty { null })
+            .setStyle(Notification.BigTextStyle().bigText(lines.drop(1).joinToString("\n")))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build())
+    }
+
     fun fire(ctx: Context, r: Reminder) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "提醒", NotificationManager.IMPORTANCE_HIGH))
@@ -50,7 +66,7 @@ object Reminders {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build())
-        PetService.instance?.announce("⏰ ${r.text}")
+        PetService.instance?.announce("⏰ ${r.text}", notifyIfNoPet = false)   // 上面已經發了通知
 
         val next = DateMath.nextFire(r, System.currentTimeMillis())
         val i = PetData.reminders.indexOfFirst { it.id == r.id }

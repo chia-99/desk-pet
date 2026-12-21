@@ -112,6 +112,18 @@ data class PetConfig(
     val ttDays: Int = 5,              // 一～五 或 一～六
     val ttRemind: Int = 5,            // 上課前幾分鐘提醒，0 = 關
     val ttBoard: Boolean = false,     // 舉牌顯示下一節課
+    // 作業提醒
+    val hwEve: Boolean = true,        // 前一天晚上提醒明天要交的
+    val hwEveAt: Int = 20 * 60,
+    val hwMorn: Boolean = true,       // 當天早上提醒今天要交的
+    val hwMornAt: Int = 7 * 60,
+    // 輪盤把手（寵物收起來時露在側邊）
+    val handleOn: Boolean = true,
+    val handleRight: Boolean = true,
+    val handlePos: Int = 50,          // 上下位置（%）
+    val handleSize: Int = 1,          // 0 小、1 中、2 大
+    val handleAlpha: Int = 1,         // 0 淡、1 中、2 深
+    val stashed: Boolean = false,     // 寵物收起來了（只留把手）
     // 睡眠提醒
     val sleepOn: Boolean = true,
     val sleepAt: Int = 23 * 60 + 30,
@@ -132,10 +144,15 @@ data class PetConfig(
 ) {
     fun phraseList(): List<String> = phrases.lines().map { it.trim() }.filter { it.isNotEmpty() }
     fun menuItems(): List<MenuItem> {
-        val known = menuKnown.split(",").toSet()
-        val chosen = menu.split(",").mapNotNull { id -> MenuItem.entries.find { it.id == id } }
+        // v1.9：提醒、便利貼、倒數日合成「記事」，放在三個裡第一個的位置
+        val known = menuKnown.split(",").map { if (it in MenuItem.MERGED_INTO_MEMO) MenuItem.MEMO.id else it }.toSet()
+        val chosen = menu.split(",").map { if (it in MenuItem.MERGED_INTO_MEMO) MenuItem.MEMO.id else it }.distinct()
+            .mapNotNull { id -> MenuItem.entries.find { it.id == id } }
         return chosen + MenuItem.entries.filter { it.id !in known && it !in chosen }
     }
+    /** 把手大小（半徑 dp） */
+    fun handleRadius(): Int = when (handleSize) { 0 -> 26; 2 -> 40; else -> 32 }
+    fun handleOpacity(): Float = when (handleAlpha) { 0 -> 0.4f; 2 -> 0.9f; else -> 0.65f }
     /** 存輪盤項目時一併記住「目前有哪些功能」 */
     fun withMenu(items: List<MenuItem>) = copy(menu = items.joinToString(",") { it.id }, menuKnown = MenuItem.entries.joinToString(",") { it.id })
     fun periodTimes(): List<Int> = Timetable.times(ttTimes, ttPeriods)
@@ -172,6 +189,8 @@ data class PetConfig(
         "swingCards" to swingCards, "swingPole" to swingPole, "swingX" to swingX, "swingRight" to swingRight, "swingY" to swingY,
         "gameSound" to gameSound, "idleOn" to idleOn, "idleTop" to idleTop, "musicNotes" to musicNotes, "musicAmount" to musicAmount,
         "ttPeriods" to ttPeriods, "ttTimes" to ttTimes, "ttDays" to ttDays, "ttRemind" to ttRemind, "ttBoard" to ttBoard,
+        "hwEve" to hwEve, "hwEveAt" to hwEveAt, "hwMorn" to hwMorn, "hwMornAt" to hwMornAt,
+        "handleOn" to handleOn, "handleRight" to handleRight, "handlePos" to handlePos, "handleSize" to handleSize, "handleAlpha" to handleAlpha, "stashed" to stashed,
         "sleepOn" to sleepOn, "sleepAt" to sleepAt, "sleepEvery" to sleepEvery, "sleepUntil" to sleepUntil, "sleepDays" to sleepDays, "sleepText" to sleepText,
         "chatty" to chatty, "chatFreq" to chatFreq, "name" to name, "phrases" to phrases,
         "theme" to theme, "bootStart" to bootStart, "helpSeen" to helpSeen, "onboarded" to onboarded,
@@ -224,6 +243,8 @@ data class PetConfig(
                 swingCards = get("swingCards"), swingPole = get("swingPole"), swingX = get("swingX"), swingRight = get("swingRight"), swingY = get("swingY"),
                 gameSound = get("gameSound"), idleOn = get("idleOn"), idleTop = get("idleTop"), musicNotes = get("musicNotes"), musicAmount = get("musicAmount"),
                 ttPeriods = get("ttPeriods"), ttTimes = get("ttTimes"), ttDays = get("ttDays"), ttRemind = get("ttRemind"), ttBoard = get("ttBoard"),
+                hwEve = get("hwEve"), hwEveAt = get("hwEveAt"), hwMorn = get("hwMorn"), hwMornAt = get("hwMornAt"),
+                handleOn = get("handleOn"), handleRight = get("handleRight"), handlePos = get("handlePos"), handleSize = get("handleSize"), handleAlpha = get("handleAlpha"), stashed = get("stashed"),
                 sleepOn = get("sleepOn"), sleepAt = get("sleepAt"), sleepEvery = get("sleepEvery"), sleepUntil = get("sleepUntil"), sleepDays = get("sleepDays"), sleepText = get("sleepText"),
                 chatty = get("chatty"), chatFreq = get("chatFreq"), name = get("name"), phrases = get("phrases"),
                 theme = get("theme"), bootStart = get("bootStart"), helpSeen = get("helpSeen"),
@@ -240,15 +261,21 @@ data class PetConfig(
 
 /** 功能輪盤上的項目；focusable = 面板裡有輸入框，需要叫出鍵盤 */
 enum class MenuItem(val id: String, val icon: String, val label: String, val focusable: Boolean) {
-    REMIND("remind", "⏰", "提醒", true),
+    MEMO("memo", "🗒️", "記事", true),
     CALC("calc", "🧮", "計算機", false),
-    NOTE("note", "📝", "便利貼", true),
     DECIDE("decide", "🎲", "幫我決定", true),
     WATER("water", "💧", "喝水", false),
     FEED("feed", "🍤", "餵食", false),
-    COUNTDOWN("countdown", "⏳", "倒數日", true),
     TORCH("torch", "🔦", "手電筒", false),
     MARQUEE("marquee", "📢", "跑馬燈", true),
     TIMETABLE("timetable", "📅", "課表", true),
-    GAME("game", "🕹️", "小遊戲", false),
+    GAME("game", "🕹️", "小遊戲", false);
+
+    /** 沒有寵物也能用（餵食要有寵物） */
+    val needsPet get() = this == FEED
+
+    companion object {
+        /** v1.8 以前的三個功能，v1.9 合成「記事」 */
+        val MERGED_INTO_MEMO = setOf("remind", "note", "countdown")
+    }
 }

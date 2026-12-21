@@ -67,7 +67,7 @@ private val dark @Composable get() = MaterialTheme.colorScheme.surface.luminance
 @Composable
 fun PanelFrame(item: MenuItem, host: PanelHost, content: @Composable ColumnScope.() -> Unit) {
     Card(
-        Modifier.width(if (item == MenuItem.TIMETABLE) 340.dp else 296.dp).padding(6.dp),
+        Modifier.width(if (item == MenuItem.TIMETABLE) 340.dp else 304.dp).padding(6.dp),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(8.dp),
@@ -90,13 +90,11 @@ fun PanelFrame(item: MenuItem, host: PanelHost, content: @Composable ColumnScope
 @Composable
 fun Panel(item: MenuItem, host: PanelHost, waterGoal: Int) = PanelFrame(item, host) {
     when (item) {
-        MenuItem.REMIND -> RemindPanel(host)
+        MenuItem.MEMO -> MemoPanel(host)
         MenuItem.CALC -> CalcPanel(host)
-        MenuItem.NOTE -> NotePanel(host)
         MenuItem.DECIDE -> DecidePanel(host)
         MenuItem.WATER -> WaterPanel(host, waterGoal)
         MenuItem.FEED -> FeedPanel(host)
-        MenuItem.COUNTDOWN -> CountdownPanel(host)
         MenuItem.TORCH -> TorchPanel(host)
         MenuItem.MARQUEE -> MarqueePanel(host)
         MenuItem.TIMETABLE -> TimetablePanel(host)
@@ -130,6 +128,36 @@ private fun ListRow(main: String, sub: String, onDelete: () -> Unit) {
         Text(main, Modifier.weight(1f), fontSize = 13.sp, maxLines = 2)
         Text(sub, color = Muted, fontSize = 12.sp)
         Text("✕", color = Muted, modifier = Modifier.clip(CircleShape).clickable(onClick = onDelete).padding(6.dp))
+    }
+}
+
+// ================= 🗒️ 記事（提醒＋便利貼＋倒數日） =================
+
+@Composable
+fun ColumnScope.MemoPanel(host: PanelHost, today: LocalDate = remember { LocalDate.now() }) {
+    val ctx = LocalContext.current
+    val tab = PetData.memoTab.coerceIn(0, 2)
+    val counts = listOf(PetData.reminders.size, PetData.notes.size, PetData.countdowns.count { DateMath.daysLeft(it, today) >= 0 })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("⏰ 提醒", "📝 便利貼", "⏳ 倒數").forEachIndexed { i, t ->
+            val on = i == tab
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) Orange else Cream)
+                    .clickable { PetData.memoTab = i; PetData.save(ctx) }.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(t, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, color = if (on) Color.White else MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                if (counts[i] > 0) Text(
+                    " ${counts[i]}", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if (on) Color.White.copy(alpha = 0.85f) else Orange, maxLines = 1,
+                )
+            }
+        }
+    }
+    when (tab) {
+        0 -> RemindPanel(host)
+        1 -> NotePanel(host)
+        else -> CountdownPanel(host)
     }
 }
 
@@ -498,9 +526,12 @@ fun ColumnScope.TimetablePanel(host: PanelHost, today: Int = LocalDate.now().day
     val times = cfg.periodTimes()
     val days = cfg.ttDays.coerceIn(5, 7)
     var editing by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var showHw by remember { mutableStateOf(false) }
     val off = PetData.classOffToday()
     val e = editing
-    if (e != null) { CourseEditor(e.first, e.second, times.getOrNull(e.second - 1)) { editing = null }; return }
+    if (e != null) { CourseEditor(e.first, e.second, times.getOrNull(e.second - 1), days) { editing = null }; return }
+    if (showHw) { HomeworkList { showHw = false }; return }
+    val hwDots = HomeworkLogic.dotKeys(PetData.courses, PetData.homework)
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("點格子填課", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
@@ -546,24 +577,66 @@ fun ColumnScope.TimetablePanel(host: PanelHost, today: Int = LocalDate.now().day
                         contentAlignment = Alignment.Center,
                     ) {
                         if (c != null) Text(c.name, fontSize = 11.sp, maxLines = 1, color = Color(0xFF3A2E28), textAlign = TextAlign.Center)
+                        if (c != null && Timetable.key(d, period) in hwDots) Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(7.dp).clip(CircleShape).background(Color(0xFFE53935)))
                     }
                 }
             }
         }
     }
     val next = Timetable.next(PetData.courses, times, today, nowMin, days, off)
-    Text(
-        when {
-            off -> "今天不上課，好好休息 😴"
-            next == null -> "今天沒有課了"
-            else -> "下一節：第 ${next.period} 節 ${next.course.name}  ${next.course.room}  ${Timetable.hhmm(next.start)}"
-        },
-        fontSize = 12.sp, color = Muted,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                off -> "今天不上課，好好休息 😴"
+                next == null -> "今天沒有課了"
+                else -> "下一節：第 ${next.period} 節 ${next.course.name}  ${next.course.room}  ${Timetable.hhmm(next.start)}"
+            },
+            fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f),
+        )
+        val n = HomeworkLogic.pending(PetData.homework)
+        Text(
+            "📚 作業 $n", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Orange).clickable { showHw = true }.padding(horizontal = 12.dp, vertical = 5.dp),
+        )
+    }
+}
+
+/** 作業清單：過期的紅色排最上面，勾起來就完成（隔天自動清掉） */
+@Composable
+internal fun ColumnScope.HomeworkList(today: LocalDate = remember { LocalDate.now() }, back: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("📚 作業", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        TextButton(onClick = back) { Text("← 課表") }
+    }
+    val list = HomeworkLogic.sorted(PetData.homework.toList(), today)
+    if (list.isEmpty()) Text("還沒有作業 🎉\n在課表點那堂課的格子就能新增。", fontSize = 13.sp, color = Muted)
+    Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+        list.forEach { h -> HomeworkRow(h, today, showCourse = true) }
+    }
+    if (list.isNotEmpty()) Text("勾起來就完成；完成的隔天自動清掉", fontSize = 11.sp, color = Muted)
 }
 
 @Composable
-private fun ColumnScope.CourseEditor(day: Int, period: Int, start: Int?, done: () -> Unit) {
+private fun HomeworkRow(h: Homework, today: LocalDate, showCourse: Boolean) {
+    val ctx = LocalContext.current
+    val late = HomeworkLogic.overdue(h, today)
+    val done = h.done != null
+    val red = Color(0xFFE53935)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth().clickable { PetData.toggleHomework(ctx, h) }, verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(done, { PetData.toggleHomework(ctx, h) }, modifier = Modifier.size(36.dp))
+        Text(
+            if (showCourse) h.label() else h.text, Modifier.weight(1f), fontSize = 13.sp, maxLines = 2,
+            color = when { done -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
+            textDecoration = if (done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+        )
+        Text(HomeworkLogic.dueText(h, today), fontSize = 11.sp, color = if (late) red else Muted)
+        Text("✕", color = Muted, modifier = Modifier.clip(CircleShape).clickable { PetData.removeHomework(ctx, h) }.padding(6.dp))
+    }
+}
+
+@Composable
+internal fun ColumnScope.CourseEditor(day: Int, period: Int, start: Int?, days: Int = 5, done: () -> Unit) {
     val ctx = LocalContext.current
     val old = PetData.courses[Timetable.key(day, period)]
     var name by remember { mutableStateOf(old?.name ?: "") }
@@ -589,8 +662,50 @@ private fun ColumnScope.CourseEditor(day: Int, period: Int, start: Int?, done: (
         if (old != null) TextButton(onClick = { PetData.setCourse(ctx, day, period, null); done() }) { Text("清除", color = Muted) }
         Button(onClick = {
             PetData.setCourse(ctx, day, period, Course(name.trim(), room.trim(), teacher.trim(), color)); done()
-        }) { Text("儲存") }
+        }, enabled = name.isNotBlank()) { Text("儲存") }
     }
+    if (name.isNotBlank()) HomeworkEditor(name.trim(), days)
+}
+
+/** 課程格子下面的「📚 作業」：這堂課的作業，可以新增 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.HomeworkEditor(course: String, days: Int, today: LocalDate = remember { LocalDate.now() }) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var mode by remember { mutableIntStateOf(0) }    // 0 下次上課、1 明天、2 選日期
+    var month by remember { mutableIntStateOf(today.plusDays(1).monthValue) }
+    var dayOfMonth by remember { mutableIntStateOf(today.plusDays(1).dayOfMonth) }
+    val nextDate = HomeworkLogic.nextClassDate(PetData.courses, course, today, days)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("📚 作業", fontWeight = FontWeight.Bold)
+    Column(Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState())) {
+        PetData.homework.filter { it.course == course }.let { HomeworkLogic.sorted(it, today) }.forEach { HomeworkRow(it, today, showCourse = false) }
+    }
+    OutlinedTextField(text, { text = it }, placeholder = { Text("例如：習作 p.32") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
+        Text("繳交", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp))
+        Chip("下次上課 ${nextDate.monthValue}/${nextDate.dayOfMonth}", mode == 0) { mode = 0 }
+        Chip("明天", mode == 1) { mode = 1 }
+        Chip("選日期", mode == 2) { mode = 2 }
+    }
+    if (mode == 2) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Stepper(" 月", month) { month = (it + 11) % 12 + 1 }
+        Stepper(" 日", dayOfMonth) { dayOfMonth = (it + 30) % 31 + 1 }
+    }
+    Button(onClick = {
+        val due = when (mode) {
+            0 -> nextDate
+            1 -> today.plusDays(1)
+            else -> {
+                val ym = java.time.YearMonth.of(today.year, month)
+                val d = LocalDate.of(today.year, month, dayOfMonth.coerceAtMost(ym.lengthOfMonth()))
+                if (d.isBefore(today)) d.plusYears(1) else d
+            }
+        }
+        PetData.addHomework(ctx, Homework(System.currentTimeMillis(), course, text.trim(), due))
+        text = ""
+    }, enabled = text.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("加入作業") }
 }
 
 // ================= 🕹️ 小遊戲選單 =================
