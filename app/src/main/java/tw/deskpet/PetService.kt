@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
@@ -168,6 +169,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             postFrame()
             main.post(minuteTick)
             main.post(musicTick)
+            if (cfg.idleOn) main.post { startIdle(expand = false) }
             main.postDelayed(sleepTick, 3_000)
         }
         return START_STICKY
@@ -178,6 +180,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         main.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(this)
         runCatching { unregisterReceiver(receiver) }
+        if (idleGame != null) saveIdle()
+        closeUpgrades()
+        runnerView?.let { runCatching { wm.removeView(it) } }; runnerView = null
+        idleView?.let { runCatching { wm.removeView(it) } }; idleBtn?.let { runCatching { wm.removeView(it) } }
+        tone?.release(); tone = null
         closeSleep(false); closeWheel(); closePanel(); hideZone(); hideSwing()
         if (Torch.on.value) Torch.set(this, false)
         pets.forEach { it.remove() }
@@ -199,6 +206,11 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (cfg.customStamp != old.customStamp) custom = PetPainter.loadCustom(this)
         if (cfg.weather && !old.weather) Weather.refresh(this, force = true)
         syncPets()
+        if (cfg.swingPole != old.swingPole || cfg.swingX != old.swingX || cfg.swingRight != old.swingRight || cfg.swingY != old.swingY) main.post { previewSwing() }
+        runnerView?.cfg = cfg; idleView?.cfg = cfg
+        if (cfg.idleTop != old.idleTop) main.post { layoutIdle() }
+        // 設定裡的「掛機打怪」開關
+        if (cfg.idleOn != old.idleOn) main.post { if (cfg.idleOn) { if (idleGame == null) startIdle(expand = true) } else stopIdle() }
     }
 
     /** 依設定增減寵物數量、更新大小與透明度 */
@@ -210,6 +222,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     /** 提醒、充電等事件：第一隻寵物醒來、跳起來說話 */
     fun announce(text: String, cheer: Boolean = true) = main.post {
+        // 寵物在戰鬥列裡打怪：先收起來，讓牠回到桌面提醒你
+        if (idleGame != null && !idleCollapsed) { idleCollapsed = true; closeUpgrades(); layoutIdle() }
         kick()
         pets.firstOrNull()?.let {
             it.wakeUp()
@@ -356,7 +370,13 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val p = params()
 
         // 全螢幕（影片、遊戲）或播跑馬燈時整個躲起來，結束後從邊緣走回來
-        val fs = ((cfg.fullscreenHide && KeyboardWatcher.fullscreen) || MarqueeActivity.showing || GameActivity.showing) && wheel == null && panel == null && sleepView == null
+        val fullscreen = (cfg.fullscreenHide && KeyboardWatcher.fullscreen) || MarqueeActivity.showing
+        val fsOnly = fullscreen && wheel == null && panel == null && sleepView == null
+        // 玩小遊戲時：桌面上的寵物跑進遊戲裡
+        val idleShowing = idleGame != null && !idleCollapsed && !fullscreen && KeyboardWatcher.keyboardTop <= 0
+        idleVisibility(idleShowing, fullscreen)
+        val fs = fsOnly || ((runnerView != null || idleShowing) && sleepView == null)
+        gamesTick(dt)
         if (fs != hiddenForFullscreen) {
             hiddenForFullscreen = fs
             swingView?.visibility = if (fs) View.GONE else View.VISIBLE
@@ -378,7 +398,9 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val busy = wheel != null || panel != null || sleepView != null ||
             pets.any { it.brain.state == PetState.DRAGGED || PetPainter.animated(cfg, custom, it.brain.pose(), it.deco) }
         val fx = pets.any { it.deco.music > 0 } || swingView?.anyAnimated() == true
-        val wait = Pacing.delayMs(pets.map { it.brain.state }, swingPet != null, busy, fs, fx)
+        var wait = Pacing.delayMs(pets.map { it.brain.state }, swingPet != null, busy, fs, fx)
+        if (runnerView != null) wait = 0L
+        else if (idleShowing) wait = minOf(wait, Pacing.FX_MS)
         if (wait <= 0L) postFrame() else main.postDelayed(frameRunnable, wait)
     }
 
@@ -689,19 +711,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     /** 坐在鞦韆上的那隻 */
     private var swingPet: Pet? = null
 
-    /** 鞦韆的位置：吊點（螢幕頂端）x、繩長、木板寬 */
-    private fun swingGeom(pet: Pet): Triple<Float, Float, Float> {
-        val (sw, _) = screenSize()
-        val seatW = pet.brain.w * 0.95f
-        val ropeLen = pet.brain.h + 28 * density
-        val cx = sw - seatW / 2 - 22 * density
-        return Triple(cx, ropeLen, seatW)
+    /** 鞦韆的位置：吊點 x、y、繩長、木板寬（依設定：從上面吊或側邊棍子） */
+    private fun swingGeom(pet: Pet): SwingGeo {
+        val (sw, sh) = screenSize()
+        return SwingPlace.of(cfg, sw, sh, pet.brain.w, pet.brain.h, density)
     }
 
     private fun showSwing(pet: Pet) {
         if (swingView != null) return
-        val (_, ropeLen, seatW) = swingGeom(pet)
-        val v = SwingView(this, density, ropeLen, seatW)
+        val g = swingGeom(pet)
+        val v = SwingView(this, density, g.ropeLen, g.seatW)
         val lp = overlayParams(touchable = false)
         swingLayout(pet, v, lp)
         wm.addView(v, lp)
@@ -711,14 +730,19 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     /** 鞦韆視窗的大小和位置：掛了卡片就變長，靠螢幕右邊時往左縮 */
     private fun swingLayout(pet: Pet, v: SwingView, lp: WindowManager.LayoutParams) {
-        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val g = swingGeom(pet)
         val (sw, _) = screenSize()
-        val h = ropeLen + 10 * density + SwingView.cardsHeight(v.cards.size) * density
-        val inner = if (v.cards.isEmpty()) seatW else maxOf(seatW, (SwingView.CARD_W + 12) * density)
-        val w = (inner + 2 * h * 0.14f + 24 * density).coerceAtMost(sw)
+        val h = g.ropeLen + 10 * density + SwingView.cardsHeight(v.cards.size) * density
+        val inner = if (v.cards.isEmpty()) g.seatW else maxOf(g.seatW, (SwingView.CARD_W + 12) * density)
+        var w = (inner + 2 * h * 0.14f + 24 * density).coerceAtMost(sw)
+        var x = (g.cx - w / 2f).coerceIn(0f, (sw - w).coerceAtLeast(0f))
+        // 側邊棍子：視窗一路延伸到螢幕邊緣，才畫得到整根棍子
+        if (g.pole > 0) { w = sw - x }
+        if (g.pole < 0) { w = (x + w).coerceAtLeast(g.cx + g.seatW / 2 + 12 * density); x = 0f }
         lp.width = w.toInt(); lp.height = h.toInt()
-        lp.x = (cx - w / 2f).coerceIn(0f, (sw - w).coerceAtLeast(0f)).toInt(); lp.y = 0
-        v.pivot = cx - lp.x
+        lp.x = x.toInt(); lp.y = g.top.toInt()
+        v.ropeLen = g.ropeLen; v.seatW = g.seatW
+        v.pivot = g.cx - lp.x; v.pole = g.pole
     }
 
     private var cardsAt = -99f
@@ -749,10 +773,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     /** 拖著的寵物有沒有對到鞦韆的木板 */
     private fun onSwingSeat(pet: Pet): Boolean {
         if (swingView == null) return false
-        val (cx, ropeLen, seatW) = swingGeom(pet)
+        val g = swingGeom(pet)
         val b = pet.brain
         val px = b.x + b.w / 2; val bottom = b.y + b.h
-        return abs(px - cx) < seatW * 0.6f && abs(bottom - ropeLen) < b.h * 0.6f
+        return abs(px - g.cx) < g.seatW * 0.6f && abs(bottom - (g.top + g.ropeLen)) < b.h * 0.6f
     }
 
     /** 每幀：鞦韆輕輕擺，坐在上面的寵物跟著擺 */
@@ -765,10 +789,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         refreshCards(pet, v, clock)
         val a = sin(clock * 1.7f) * 7f
         v.angle = a
-        val (cx, ropeLen, _) = swingGeom(pet)
+        val g = swingGeom(pet)
         val rad = Math.toRadians(a.toDouble())
-        val sx = cx - ropeLen * sin(rad).toFloat()
-        val sy = ropeLen * kotlin.math.cos(rad).toFloat()
+        val sx = g.cx - g.ropeLen * sin(rad).toFloat()
+        val sy = g.top + g.ropeLen * kotlin.math.cos(rad).toFloat()
         val b = pet.brain
         if (b.leapingToSwing) b.retarget(sx, sy - b.h * 0.98f + b.h / 2) else b.swingTo(sx - b.w / 2, sy - b.h * 0.98f)
     }
@@ -777,8 +801,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun goSwing(pet: Pet) {
         showSwing(pet)
         swingPet = pet
-        val (cx, ropeLen, _) = swingGeom(pet)
-        pet.brain.leapTo(cx, ropeLen - pet.brain.h * 0.98f + pet.brain.h / 2, PetBrain.LEAP_PERCH, 0.9f)
+        val g = swingGeom(pet)
+        pet.brain.leapTo(g.cx, g.top + g.ropeLen - pet.brain.h * 0.98f + pet.brain.h / 2, PetBrain.LEAP_PERCH, 0.9f)
     }
 
     private fun onDragStart(pet: Pet) {
@@ -839,7 +863,6 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun pick(item: MenuItem, who: Pet? = null) {
         when (item) {
             MenuItem.TORCH -> setTorch(!Torch.on.value, who)
-            MenuItem.GAME -> GameActivity.start(this)
             else -> openPanel(item)
         }
     }
@@ -904,6 +927,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                 val v = panel ?: return; val lp = panelLp ?: return
                 lp.x += dx.toInt(); lp.y += dy.toInt(); safeUpdate(v, lp)
             }
+            override fun startGame(id: String) { main.post { if (id == "runner") openRunner() else startIdle(expand = true) } }
         }
         val dk = dark()
         val v = owner.composeView(this) { PetTheme(dk) { Panel(item, host, cfg.waterGoal) } }
@@ -921,6 +945,225 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         panel?.let { runCatching { wm.removeView(it) } }
         panelOwner?.destroy()
         panel = null; panelOwner = null; panelLp = null
+    }
+
+    // ================= 鞦韆位置預覽 =================
+    private val hidePreview = Runnable { if (swingPet == null && pets.none { it.brain.state == PetState.DRAGGED }) hideSwing() }
+
+    /** 改了鞦韆位置：掛出來 3 秒給你看 */
+    private fun previewSwing() {
+        val pet = pets.firstOrNull() ?: return
+        val v = swingView
+        if (v != null) swingLp?.let { swingLayout(pet, v, it); safeUpdate(v, it) } else showSwing(pet)
+        main.removeCallbacks(hidePreview)
+        if (swingPet == null) main.postDelayed(hidePreview, 3_000)
+    }
+
+    // ================= 🕹️ 小遊戲 =================
+    private var tone: android.media.ToneGenerator? = null
+    private fun beep(kind: Int, ms: Int) {
+        if (!cfg.gameSound || quietNow()) return
+        if (tone == null) tone = runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 45) }.getOrNull()
+        runCatching { tone?.startTone(kind, ms) }
+    }
+
+    private fun gamesTick(dt: Float) {
+        runnerTick(dt)
+        idleTick()
+    }
+
+    // ---- 🏃 快跑！三線道 ----
+    private var runnerView: RunnerView? = null
+    private var runnerLp: WindowManager.LayoutParams? = null
+
+    private fun openRunner() {
+        if (runnerView != null) return
+        val (sw, sh) = screenSize()
+        val v = RunnerView(this, density, cfg, custom)
+        v.top = PetData.runnerTop.toList()
+        v.onClose = { closeRunner() }
+        v.onStart = { v.game = RunnerGame(); v.phase = RunnerView.Phase.PLAY; v.result = -1 to 0; kick() }
+        val lp = overlayParams(touchable = true).apply {
+            width = (sw * 0.5f).coerceAtLeast(200 * density).coerceAtMost(sw).toInt()
+            height = (sh * 0.7f).toInt()
+            x = ((sw - width) / 2f).toInt(); y = (sh * 0.12f).toInt()
+        }
+        v.onDrag = { dx, dy -> lp.x += dx.toInt(); lp.y += dy.toInt(); safeUpdate(v, lp) }
+        wm.addView(v, lp)
+        runnerView = v; runnerLp = lp
+        kick()
+    }
+
+    private fun closeRunner() {
+        runnerView?.let { runCatching { wm.removeView(it) } }
+        runnerView = null; runnerLp = null
+        kick()
+    }
+
+    private fun runnerTick(dt: Float) {
+        val v = runnerView ?: return
+        v.t += dt
+        if (v.phase == RunnerView.Phase.PLAY) {
+            val g = v.game
+            g.tick(dt)
+            for (e in g.events) when (e) {
+                RunnerGame.Event.COIN -> beep(android.media.ToneGenerator.TONE_PROP_BEEP, 25)
+                RunnerGame.Event.POWER -> beep(android.media.ToneGenerator.TONE_PROP_ACK, 90)
+                RunnerGame.Event.SHIELD_BREAK -> beep(android.media.ToneGenerator.TONE_PROP_BEEP2, 120)
+                RunnerGame.Event.OVER -> beep(android.media.ToneGenerator.TONE_PROP_NACK, 220)
+                else -> Unit
+            }
+            g.events.clear()
+            if (g.over) {
+                v.result = PetData.runnerOver(this, g.meters(), g.coins)
+                v.top = PetData.runnerTop.toList()
+                v.phase = RunnerView.Phase.OVER
+            }
+        }
+        v.invalidate()
+    }
+
+    // ---- ⚔️ 掛機打怪 ----
+    private var idleGame: IdleGame? = null
+    private var idleView: IdleView? = null
+    private var idleLp: WindowManager.LayoutParams? = null
+    private var idleBtn: IdleButtons? = null
+    private var idleBtnLp: WindowManager.LayoutParams? = null
+    private var idleCollapsed = false
+    private var idleLastMs = 0L
+    private var idleSavedAt = 0L
+    private var upPanel: View? = null
+    private var upOwner: OverlayOwner? = null
+    private val upVersion = mutableStateOf(0)
+
+    private val idleH get() = 100 * density
+
+    /** 開始（或叫出）掛機打怪；離開期間的收益在這裡結算 */
+    fun startIdle(expand: Boolean) {
+        if (idleGame == null) {
+            val g = IdleGame()
+            if (PetData.idleSave.isNotEmpty()) g.load(PetData.idleSave)
+            idleGame = g
+            idleLastMs = System.currentTimeMillis()
+            val gap = if (PetData.idleSeen > 0) (idleLastMs - PetData.idleSeen) / 1000 else 0
+            g.offline(gap)?.let { reportOffline(it) }
+            val sv = IdleView(this, density, cfg, custom).apply { game = g }
+            val lp = overlayParams(touchable = false).apply { alpha = 0.8f }   // 0.8 以下手指才穿得過去（Android 12+）
+            val b = IdleButtons(this, density)
+            b.onUp = { openUpgrades() }
+            b.onToggle = { idleCollapsed = !idleCollapsed; if (idleCollapsed) closeUpgrades(); layoutIdle(); kick() }
+            b.onClose = { stopIdle() }
+            val blp = overlayParams(touchable = true)
+            idleView = sv; idleLp = lp; idleBtn = b; idleBtnLp = blp
+            if (expand) idleCollapsed = false
+            // 先算好大小位置再加進畫面（剛加進去還沒接上視窗前，更新大小會被略過，視窗就只有 1×1）
+            idleWasShowing = null
+            layoutIdle()
+            wm.addView(sv, lp)
+            wm.addView(b, blp)
+            if (!cfg.idleOn) cfg.copy(idleOn = true).save(prefs)
+            saveIdle()
+        }
+        if (expand) idleCollapsed = false
+        layoutIdle()
+        kick()
+    }
+
+    private fun reportOffline(r: IdleGame.Report) {
+        val h = r.seconds / 3600; val m = (r.seconds % 3600) / 60
+        val away = if (h > 0) "${h} 小時 ${m} 分" else "${m} 分鐘"
+        val text = "你不在的 $away：打倒 ${r.kills} 隻、金幣 +${r.gold}" + if (r.levels > 0) "　升了 ${r.levels} 級！" else ""
+        idleView?.let { it.banner = text; it.bannerT = 7f }
+        if (idleView == null) main.postDelayed({ idleView?.let { it.banner = text; it.bannerT = 7f } ?: announce(text) }, 300)
+    }
+
+    private fun stopIdle() {
+        if (idleGame == null) return
+        saveIdle()
+        closeUpgrades()
+        idleView?.let { runCatching { wm.removeView(it) } }
+        idleBtn?.let { runCatching { wm.removeView(it) } }
+        idleView = null; idleLp = null; idleBtn = null; idleBtnLp = null; idleGame = null
+        PetData.idleSeen = 0L; PetData.save(this)    // 結束了就不算離開收益
+        if (cfg.idleOn) cfg.copy(idleOn = false).save(prefs)
+        kick()
+    }
+
+    private fun saveIdle() {
+        val g = idleGame ?: return
+        PetData.idleSave = g.toJson(); PetData.idleSeen = System.currentTimeMillis(); PetData.save(this)
+        idleSavedAt = SystemClock.elapsedRealtime()
+    }
+
+    /** 戰鬥列在最下面（導覽列上方）或最上面；收起來時只剩右下角的小標籤 */
+    private fun layoutIdle() {
+        val sv = idleView ?: return; val lp = idleLp ?: return
+        val b = idleBtn ?: return; val blp = idleBtnLp ?: return
+        val (sw, floor) = screenSize()
+        lp.width = sw.toInt(); lp.height = idleH.toInt(); lp.x = 0
+        lp.y = if (cfg.idleTop) (28 * density).toInt() else (floor - idleH).toInt()
+        safeUpdate(sv, lp)
+        b.collapsed = idleCollapsed
+        blp.width = (IdleButtons.widthDp(idleCollapsed) * density).toInt()
+        blp.height = (IdleButtons.heightDp(idleCollapsed) * density).toInt()
+        blp.x = (sw - blp.width - (if (idleCollapsed) 0f else 4 * density)).toInt()
+        blp.y = if (idleCollapsed) (floor - 150 * density).toInt() else lp.y + (2 * density).toInt()
+        sv.buttonsW = blp.width.toFloat()
+        safeUpdate(b, blp)
+    }
+
+    private var idleWasShowing: Boolean? = null
+    private var idleWasCollapsed = false
+    private fun idleVisibility(showing: Boolean, fullscreen: Boolean) {
+        val sv = idleView ?: return; val b = idleBtn ?: return
+        val tabOk = idleCollapsed && !fullscreen
+        if (showing == idleWasShowing && idleWasCollapsed == tabOk) return
+        idleWasShowing = showing; idleWasCollapsed = tabOk
+        sv.visibility = if (showing) View.VISIBLE else View.GONE
+        b.visibility = if (showing || tabOk) View.VISIBLE else View.GONE
+        if (!showing) closeUpgrades()
+    }
+
+    private fun idleTick() {
+        val g = idleGame ?: return
+        val now = System.currentTimeMillis()
+        val gap = (now - idleLastMs) / 1000f
+        idleLastMs = now
+        // 關螢幕太久（畫面停了）：當成離開，用離線收益算
+        if (gap > 60f) g.offline(gap.toLong())?.let { reportOffline(it) } else g.tick(gap)
+        val sv = idleView
+        if (sv != null) {
+            sv.feed(g.events); sv.age(gap.coerceAtMost(0.2f)); sv.t += gap.coerceAtMost(0.2f)
+            if (sv.visibility == View.VISIBLE) sv.invalidate()
+        }
+        if (g.events.isNotEmpty() && upPanel != null) upVersion.value++
+        if (g.events.any { it == IdleGame.Event.LevelUp }) beep(android.media.ToneGenerator.TONE_PROP_ACK, 120)
+        g.events.clear()
+        idleBtn?.level = g.level
+        if (SystemClock.elapsedRealtime() - idleSavedAt > 15_000) saveIdle()
+    }
+
+    private fun openUpgrades() {
+        if (upPanel != null) { closeUpgrades(); return }
+        val g = idleGame ?: return
+        val owner = OverlayOwner()
+        val v = owner.composeView(this) {
+            IdleUpgradePanel(g, upVersion.value, onUp = { st -> if (g.upgrade(st)) { upVersion.value++; saveIdle() } }, onClose = { closeUpgrades() })
+        }
+        val (sw, floor) = screenSize()
+        val lp = overlayParams(touchable = true).apply {
+            width = WindowManager.LayoutParams.WRAP_CONTENT; height = WindowManager.LayoutParams.WRAP_CONTENT
+            x = (sw - 292 * density).toInt().coerceAtLeast(0)
+            y = if (cfg.idleTop) (idleH + 34 * density).toInt() else (floor - idleH - 300 * density).toInt()
+        }
+        wm.addView(v, lp)
+        upPanel = v; upOwner = owner
+    }
+
+    private fun closeUpgrades() {
+        upPanel?.let { runCatching { wm.removeView(it) } }
+        upOwner?.destroy()
+        upPanel = null; upOwner = null
     }
 
     // ================= 寵物本體：畫圖與手勢 =================

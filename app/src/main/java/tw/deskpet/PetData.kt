@@ -104,8 +104,10 @@ object PetData {
     val courses = mutableStateMapOf<String, Course>()
     /** 按了「今天不上課」的日期 */
     var noClassDate by mutableStateOf("")
-    /** 小遊戲：前 5 名分數、今天拿了多少親密度 */
-    val hiScores = mutableStateListOf<Int>()
+    /** 小遊戲：快跑前 5 名（公尺）、今天拿了多少親密度、掛機進度 */
+    val runnerTop = mutableStateListOf<Int>()
+    var idleSave by mutableStateOf("")
+    var idleSeen by mutableLongStateOf(0L)
     var gameDate by mutableStateOf("")
     var gameGiven by mutableIntStateOf(0)
 
@@ -162,11 +164,13 @@ object PetData {
                 val c = o.getJSONObject(k)
                 courses[k] = Course(c.getString("name"), c.optString("room"), c.optString("teacher"), c.optInt("color"))
             }
-            val h = JSONArray(p.getString("hiScores", "[]")); for (i in 0 until h.length()) hiScores += h.getInt(i)
+            val h = JSONArray(p.getString("runnerTop", "[]")); for (i in 0 until h.length()) runnerTop += h.getInt(i)
         }
         noClassDate = p.getString("noClassDate", "") ?: ""
         gameDate = p.getString("gameDate", "") ?: ""
         gameGiven = p.getInt("gameGiven", 0)
+        idleSave = p.getString("idleSave", "") ?: ""
+        idleSeen = p.getLong("idleSeen", 0L)
     }
 
     fun save(ctx: Context) {
@@ -204,7 +208,9 @@ object PetData {
                 courses.forEach { (k, c) -> put(k, JSONObject().put("name", c.name).put("room", c.room).put("teacher", c.teacher).put("color", c.color)) }
             }.toString())
             .putString("noClassDate", noClassDate)
-            .putString("hiScores", JSONArray(hiScores.toList()).toString())
+            .putString("runnerTop", JSONArray(runnerTop.toList()).toString())
+            .putString("idleSave", idleSave)
+            .putLong("idleSeen", idleSeen)
             .putString("gameDate", gameDate)
             .putInt("gameGiven", gameGiven)
             .apply()
@@ -249,7 +255,7 @@ object PetData {
     /** 重新從儲存讀一次（匯入備份後用） */
     fun reload(ctx: Context) {
         reminders.clear(); notes.clear(); countdowns.clear(); decideLists.clear(); drawn.clear(); routineDone.clear()
-        courses.clear(); hiScores.clear()
+        courses.clear(); runnerTop.clear()
         loaded = false; load(ctx)
     }
 
@@ -263,12 +269,12 @@ object PetData {
     fun toggleClassOff(ctx: Context) { noClassDate = if (classOffToday()) "" else today(); save(ctx) }
 
     // ---- 小遊戲 ----
-    /** 一場結束：記分數、加親密度。回傳 (名次 0–4 或 -1, 加了幾點) */
-    fun gameOver(ctx: Context, floor: Int): Pair<Int, Int> {
-        val (list, rank) = GameReward.insert(hiScores.toList(), floor)
-        hiScores.clear(); hiScores += list
+    /** 快跑一場結束：記分數、加親密度。回傳 (名次 0–4 或 -1, 加了幾點) */
+    fun runnerOver(ctx: Context, meters: Int, coins: Int): Pair<Int, Int> {
+        val (list, rank) = GameReward.insert(runnerTop.toList(), meters)
+        runnerTop.clear(); runnerTop += list
         if (gameDate != today()) { gameDate = today(); gameGiven = 0 }
-        val add = GameReward.grant(floor, gameGiven)
+        val add = GameReward.grant(GameReward.runnerPoints(meters, coins), gameGiven)
         gameGiven += add; affection += add
         save(ctx)
         return rank to add

@@ -488,46 +488,117 @@ class LogicTest {
         assertEquals("一二三四五六七八九十…", SwingCards.clip("一二三四五六七八九十十一"))
     }
 
-    @Test fun climbGameBouncesAndScores() {
-        // 簡單的自動玩家可以爬好幾層，分數就是爬到的層數
-        val g = demoClimb(180f, 25f)
-        assertTrue("floor=${g.floor}", g.floor >= 10)
-        // 什麼都不做：一直在地板上彈，畫面往上捲過去就結束
-        val idle = ClimbGame(180f, 1)
+    @Test fun runnerAlwaysLeavesAWay() {
+        // 一直有一道可以走：簡單的自動玩家（看前面 3 格內有障礙就換到空的道）可以跑很遠
+        val g = RunnerGame(7)
         var t = 0f
-        while (!idle.over && t < 120f) { idle.tick(1 / 60f, 0); t += 1 / 60f }
+        while (!g.over && t < 120f) {
+            val danger = { l: Int -> g.things.any { !it.taken && it.kind.blocks && it.lane == l && it.y < 3.2f && it.y + it.kind.len > -0.2f } }
+            if (danger(g.lane)) {
+                val target = (0 until RunnerGame.LANES).filter { !danger(it) }.minByOrNull { kotlin.math.abs(it - g.lane) }
+                if (target != null && kotlin.math.abs(target - g.lane) == 1) g.move(target - g.lane)
+                else if (target != null) g.move(if (target > g.lane) 1 else -1)
+            }
+            g.tick(1 / 60f); g.events.clear(); t += 1 / 60f
+        }
+        assertTrue("meters=${g.meters()}", g.meters() > 600)
+        assertTrue(g.coins > 0)
+        // 不動：遲早撞到
+        val idle = RunnerGame(3)
+        t = 0f
+        while (!idle.over && t < 120f) { idle.tick(1 / 60f); t += 1 / 60f }
         assertTrue(idle.over)
-        assertTrue(ClimbGame.Event.OVER in idle.events)
-        // 一般彈跳要跳得到下一階
-        val h = ClimbGame.BOUNCE * ClimbGame.BOUNCE / (2 * ClimbGame.G)
-        assertTrue(h > ClimbGame.GAP * 1.3f)
-        // 越玩越快
-        assertTrue(g.scrollSpeed() > ClimbGame(180f, 2).scrollSpeed())
+        assertTrue(RunnerGame.Event.OVER in idle.events)
+        // 越跑越快
+        assertTrue(g.speed() > RunnerGame(1).speed())
     }
 
-    @Test fun climbGameSpikeHurts() {
-        val g = ClimbGame(180f, 5)
-        // 把地板換成尖刺：踩到扣一顆心，之後 1 秒內不會再扣
-        val floor = g.steps.first()
-        g.steps[0] = ClimbGame.Step(0, floor.x, floor.y, floor.w, ClimbGame.Kind.SPIKE)
+    @Test fun runnerLanesAndShield() {
+        val g = RunnerGame(1)
+        g.move(-1); g.move(-1)
+        assertEquals(0, g.lane)                 // 最左邊不能再往左
+        g.move(1); assertEquals(1, g.lane)
+        // 護盾擋一次
+        val s = RunnerGame(2)
+        s.things.clear()
+        s.things += RunnerGame.Thing(1, 0.5f, RunnerGame.Kind.SHIELD)
+        s.things += RunnerGame.Thing(1, 6f, RunnerGame.Kind.BOX)
+        repeat(30) { s.tick(1 / 60f) }
+        assertTrue(s.shield)
         var t = 0f
-        while (g.hp == ClimbGame.MAX_HP && t < 5f) { g.tick(1 / 60f, 0); t += 1 / 60f }
-        assertEquals(ClimbGame.MAX_HP - 1, g.hp)
-        assertTrue(ClimbGame.Event.HURT in g.events)
+        while (s.shield && t < 2f) { s.tick(1 / 60f); t += 1 / 60f }
+        assertTrue(!s.over)
+        assertTrue(RunnerGame.Event.SHIELD_BREAK in s.events)
+    }
+
+    @Test fun idleGameLevelsAndBoss() {
+        val g = IdleGame(5)
+        repeat(10 * 60 * 3) { g.tick(0.1f) }      // 打 3 分鐘
+        assertTrue("kills=${g.kills}", g.kills > 30)
+        assertTrue(g.level > 1)
+        assertTrue(g.gold > 0)
+        assertTrue(g.stage >= 3)
+        // 升級花金幣、變強
+        val before = g.atk()
+        val gold = g.gold
+        while (g.gold < g.cost(IdleGame.Stat.ATK)) g.tick(1f)
+        assertTrue(g.upgrade(IdleGame.Stat.ATK))
+        assertTrue(g.atk() > before)
+        assertTrue(!IdleGame(1).upgrade(IdleGame.Stat.ATK))   // 沒錢不能升
+        assertTrue(gold >= 0)
+        assertTrue(IdleGame.isBoss(9) && !IdleGame.isBoss(8))
+        assertEquals("2-1", IdleGame.stageName(10))
+        // 存檔再讀回來
+        val copy = IdleGame(9).apply { load(g.toJson()) }
+        assertEquals(g.level, copy.level); assertEquals(g.gold, copy.gold); assertEquals(g.stage, copy.stage)
+        assertEquals(g.lv(IdleGame.Stat.ATK), copy.lv(IdleGame.Stat.ATK))
+    }
+
+    @Test fun idleBossTooStrongSendsYouBack() {
+        val g = IdleGame(2)
+        g.load("level=1;exp=0;gold=0;stage=29;kills=0;ups=0,0,0,0")
+        assertTrue(g.boss)
+        repeat(600) { g.tick(0.1f) }
+        assertTrue("stage=${g.stage}", g.stage < 29)       // 打不過，退回上一關
+    }
+
+    @Test fun idleOfflineEarnings() {
+        val g = IdleGame(3)
+        assertNull(g.offline(30))                              // 不到一分鐘不算
+        val r = g.offline(3600)!!
+        assertTrue(r.kills > 50 && r.gold > 0)
+        val capped = IdleGame(3).offline(100 * 3600)!!
+        assertEquals(IdleGame.OFFLINE_CAP, capped.seconds)     // 最多 8 小時
+        assertEquals(0, g.stage)                               // 不會往前推關卡
     }
 
     @Test fun gameRewardAndHiScores() {
-        assertEquals(0, GameReward.points(9))
-        assertEquals(3, GameReward.points(35))
-        assertEquals(5, GameReward.points(200))
-        assertEquals(2, GameReward.grant(50, 13))            // 一天最多 15
-        assertEquals(0, GameReward.grant(50, 15))
+        assertEquals(0, GameReward.runnerPoints(299, 29))
+        assertEquals(2, GameReward.runnerPoints(300, 30))
+        assertEquals(5, GameReward.runnerPoints(9000, 0))
+        assertEquals(2, GameReward.grant(5, 13))
+        assertEquals(0, GameReward.grant(5, 15))
         val (l1, r1) = GameReward.insert(listOf(30, 20, 10), 25)
         assertEquals(listOf(30, 25, 20, 10), l1); assertEquals(1, r1)
-        val (l2, r2) = GameReward.insert(listOf(50, 40, 30, 20, 10), 5)
-        assertEquals(listOf(50, 40, 30, 20, 10), l2); assertEquals(-1, r2)
-        assertEquals(0, GameReward.insert(listOf(50, 40, 30, 20, 10), 60).second)
+        assertEquals(-1, GameReward.insert(listOf(50, 40, 30, 20, 10), 5).second)
         assertEquals(-1, GameReward.insert(emptyList(), 0).second)
+    }
+
+    @Test fun swingPlacement() {
+        val d = 3f; val sw = 1080f; val sh = 2200f; val w = 300f; val h = 225f
+        val right = SwingPlace.of(PetConfig(), sw, sh, w, h, d)
+        assertEquals(0f, right.top); assertEquals(0, right.pole)
+        assertEquals(sw - w * 0.95f / 2 - 22 * d, right.cx, 0.5f)          // 預設跟以前一樣在右上角
+        val left = SwingPlace.of(PetConfig(swingX = 0), sw, sh, w, h, d)
+        assertEquals(w * 0.95f / 2 + 22 * d, left.cx, 0.5f)
+        val mid = SwingPlace.of(PetConfig(swingX = 50), sw, sh, w, h, d)
+        assertEquals(sw / 2, mid.cx, 0.5f)
+        val pole = SwingPlace.of(PetConfig(swingPole = true, swingY = 40), sw, sh, w, h, d)
+        assertEquals(1, pole.pole); assertEquals(sh * 0.4f, pole.top, 0.5f)
+        assertTrue(pole.cx > sw / 2 && pole.cx + pole.seatW / 2 < sw)
+        val poleL = SwingPlace.of(PetConfig(swingPole = true, swingRight = false, swingY = 90), sw, sh, w, h, d)
+        assertEquals(-1, poleL.pole); assertTrue(poleL.cx < sw / 2 && poleL.cx - poleL.seatW / 2 > 0)
+        assertTrue(poleL.top + poleL.ropeLen < sh)                       // 太低會被拉回畫面裡
     }
 
     @Test fun musicNotesPaceSlowly() {
