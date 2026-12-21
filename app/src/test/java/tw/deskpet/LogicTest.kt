@@ -618,4 +618,78 @@ class LogicTest {
         assertTrue(MenuItem.GAME in items)
         assertEquals(8, PetConfig().periodTimes().size)
     }
+
+    @Test fun memoReplacesRemindNoteCountdown() {
+        // 舊的輪盤：記事放在三個裡第一個的位置，其他順序不變
+        val old = PetConfig(menu = "calc,note,decide,remind,countdown,water", menuKnown = "remind,calc,note,decide,water,feed,countdown,torch,marquee,timetable,game")
+        assertEquals(listOf(MenuItem.CALC, MenuItem.MEMO, MenuItem.DECIDE, MenuItem.WATER), old.menuItems())
+        // 三個都拿掉的人：記事也不會自己跑回來
+        val none = PetConfig(menu = "calc", menuKnown = "remind,calc,note,decide,water,feed,countdown,torch,marquee,timetable,game")
+        assertEquals(listOf(MenuItem.CALC), none.menuItems())
+        // 新安裝：記事在第一個
+        assertEquals(MenuItem.MEMO, PetConfig().menuItems().first())
+        assertTrue(MenuItem.FEED.needsPet && !MenuItem.MEMO.needsPet)
+    }
+
+    @Test fun homeworkDueDatesAndOrder() {
+        val wed = LocalDate.of(2026, 12, 23)   // 星期三
+        val courses = mapOf("1-1" to Course("數學"), "3-2" to Course("數學"), "5-3" to Course("英文"), "6-1" to Course("數學"))
+        assertEquals(LocalDate.of(2026, 12, 28), HomeworkLogic.nextClassDate(courses, "數學", wed, 5))   // 下週一（週六不上）
+        assertEquals(LocalDate.of(2026, 12, 26), HomeworkLogic.nextClassDate(courses, "數學", wed, 6))   // 有上週六
+        assertEquals(LocalDate.of(2026, 12, 25), HomeworkLogic.nextClassDate(courses, "英文", wed, 5))
+        assertEquals(wed.plusDays(7), HomeworkLogic.nextClassDate(courses, "體育", wed, 5))            // 課表上沒有
+
+        val late = Homework(1, "國文", "作文", wed.minusDays(1))
+        val tmr = Homework(2, "數學", "習作 p.32", wed.plusDays(1))
+        val later = Homework(3, "英文", "單字", wed.plusDays(2))
+        val done = Homework(4, "物理", "報告", wed.minusDays(3), done = wed)
+        val sorted = HomeworkLogic.sorted(listOf(later, done, tmr, late), wed)
+        assertEquals(listOf(1L, 2L, 3L, 4L), sorted.map { it.id })
+        assertTrue(HomeworkLogic.overdue(late, wed) && !HomeworkLogic.overdue(done, wed))
+        assertEquals("過期 1 天", HomeworkLogic.dueText(late, wed))
+        assertEquals("明天 12/24", HomeworkLogic.dueText(tmr, wed))
+        assertEquals("週五 12/25", HomeworkLogic.dueText(later, wed))
+        // 完成的隔天清掉
+        assertEquals(4, HomeworkLogic.prune(sorted, wed).size)
+        assertEquals(3, HomeworkLogic.prune(sorted, wed.plusDays(1)).size)
+        assertEquals(setOf("國文", "數學", "英文"), HomeworkLogic.pendingCourses(sorted))
+        // 紅點：繳交那天的那堂；那天沒這堂課就點這週第一格；完成的不點
+        val dots = HomeworkLogic.dotKeys(courses + ("4-3" to Course("國文")) + ("2-1" to Course("物理")), sorted)
+        assertEquals(setOf("4-3", "1-1", "5-3"), dots)
+        assertEquals(3, HomeworkLogic.pending(sorted))
+    }
+
+    @Test fun homeworkReminderLines() {
+        val wed = LocalDate.of(2026, 12, 23)
+        val list = listOf(Homework(1, "數學", "習作 p.32", wed.plusDays(1)), Homework(2, "英文", "單字 L5", wed.plusDays(1)),
+            Homework(3, "國文", "作文", wed.minusDays(1)), Homework(4, "數學", "考卷訂正", wed))
+        assertEquals("📚 明天要交：\n數學 習作 p.32\n英文 單字 L5", HomeworkLogic.eveningLine(list, wed))
+        assertNull(HomeworkLogic.eveningLine(list, wed.plusDays(3)))
+        assertEquals("📚 今天要交：\n國文 作文（過期了！）\n數學 考卷訂正", HomeworkLogic.morningLine(list, wed))
+        assertEquals("📚 要交：考卷訂正", HomeworkLogic.classExtra(list, "數學", wed))
+        assertNull(HomeworkLogic.classExtra(list, "英文", wed))
+        // 完成的不提醒
+        assertNull(HomeworkLogic.classExtra(list.map { it.copy(done = wed) }, "數學", wed))
+        // 存檔：tab、換行不會壞掉
+        val tricky = list + Homework(5, "", "有\t tab\n和換行", wed, done = wed)
+        val back = HomeworkLogic.decode(HomeworkLogic.encode(tricky))
+        assertEquals(5, back.size)
+        assertEquals(list, back.take(4))
+        assertEquals("有  tab 和換行", back[4].text); assertEquals(wed, back[4].done)
+        assertEquals(emptyList<Homework>(), HomeworkLogic.decode(""))
+    }
+
+    @Test fun swingCardsShowHomework() {
+        val now = 1_000_000L; val mid = now + 10 * 3600_000L
+        val cards = SwingCards.build(Timetable.Slot(3, 610, Course("數學", "302")), listOf(now + 3600_000L to "健身"), now, mid, 600, listOf("數學 習作"))
+        assertEquals(listOf(SwingCard.CLASS, SwingCard.HOMEWORK, SwingCard.REMIND), cards.map { it.kind })
+        assertTrue(!SwingCards.soon(cards[1], 0))   // 作業卡不會晃
+    }
+
+    @Test fun handleSizes() {
+        assertTrue(PetConfig(handleSize = 0).handleRadius() < PetConfig().handleRadius())
+        assertTrue(PetConfig(handleSize = 2).handleRadius() > PetConfig().handleRadius())
+        assertTrue(PetConfig(handleAlpha = 0).handleOpacity() < PetConfig(handleAlpha = 2).handleOpacity())
+        assertTrue(PetConfig().handleOn && !PetConfig().stashed)
+    }
 }

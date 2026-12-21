@@ -63,6 +63,12 @@ class MainActivity : ComponentActivity() {
             val ctx = LocalContext.current
             val prefs = remember { PetConfig.prefs(ctx) }
             var cfg by remember { mutableStateOf(PetConfig.load(prefs)) }
+            // 寵物那邊改的設定（通知列收起來、拖把手）也要跟著更新，不然之後存檔會蓋掉
+            DisposableEffect(prefs) {
+                val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, _ -> cfg = PetConfig.load(p) }
+                prefs.registerOnSharedPreferenceChangeListener(l)
+                onDispose { prefs.unregisterOnSharedPreferenceChangeListener(l) }
+            }
             val dark = when (cfg.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             LaunchedEffect(dark) {
                 val t = android.graphics.Color.TRANSPARENT
@@ -176,7 +182,7 @@ fun SettingsApp(
         ) {
             if (help) HelpPage(helpTab, { helpTab = it }) { help = false; page = it }
             else when (page) {
-                null -> HomePage(cfg, canDraw, askOverlay) { page = it }
+                null -> HomePage(cfg, update, canDraw, askOverlay) { page = it }
                 Page.LOOK -> LookPage(cfg, update)
                 Page.BEHAVE -> BehavePage(cfg, update)
                 Page.GESTURE -> GesturePage(cfg, update, a11yOn, openA11y)
@@ -282,7 +288,7 @@ private fun ChangelogList() {
 // ================= 首頁 =================
 
 @Composable
-private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, open: (Page) -> Unit) {
+private fun HomePage(cfg: PetConfig, update: (PetConfig) -> Unit, canDraw: Boolean, askOverlay: () -> Unit, open: (Page) -> Unit) {
     val ctx = LocalContext.current
     val running by PetService.running
     val custom = remember(cfg.customStamp) { PetPainter.loadCustom(ctx) }
@@ -297,12 +303,21 @@ private fun HomePage(cfg: PetConfig, canDraw: Boolean, askOverlay: () -> Unit, o
             }
         }
     }
+    // 寵物在桌面上 → 收起來（有開把手就留著側邊的輪盤把手）；收起來或沒開 → 放出來
+    val out = running && !cfg.stashed
     Button(
-        onClick = { if (running) PetService.stop(ctx) else PetService.start(ctx) },
+        onClick = {
+            if (out) { if (cfg.handleOn) update(cfg.copy(stashed = true)) else PetService.stop(ctx) }
+            else { if (cfg.stashed) update(cfg.copy(stashed = false)); if (!running) PetService.start(ctx) }
+        },
         enabled = canDraw,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = if (running) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
-    ) { Text(if (running) "收起寵物" else "放出寵物！") }
+        colors = if (out) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
+    ) { Text(if (out) (if (cfg.handleOn) "收起寵物（留把手）" else "收起寵物") else "放出寵物！") }
+    if (running) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (cfg.stashed) "寵物收起來了，側邊的把手可以打開工具輪盤" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { PetService.stop(ctx) }) { Text("完全關閉") }
+    }
 
     Card(Modifier.fillMaxWidth()) {
         Column {
@@ -594,6 +609,16 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
             else -> "中：按鈕那一圈（內外各約一顆按鈕寬）都算，按鈕之間的縫隙算給比較近的那顆；滑太遠或在寵物旁邊放開就取消。"
         })
     }
+    Group("輪盤把手（沒放寵物時）") {
+        SwitchRow("寵物收起來時露出把手", cfg.handleOn, "收起寵物後，螢幕側邊露出 1/3 個圓；按住往內滑打開輪盤，滑到功能放開。只點一下輪盤會停著讓你點。") { update(cfg.copy(handleOn = it)) }
+        if (cfg.handleOn) {
+            Choice("靠哪邊", listOf(false to "左邊", true to "右邊"), cfg.handleRight) { update(cfg.copy(handleRight = it)) }
+            IntSlider("高度", cfg.handlePos, 10..90, "%") { update(cfg.copy(handlePos = it)) }
+            Choice("大小", listOf(0 to "小", 1 to "中", 2 to "大"), cfg.handleSize) { update(cfg.copy(handleSize = it)) }
+            Choice("透明度", listOf(0 to "淡", 1 to "中", 2 to "深"), cfg.handleAlpha) { update(cfg.copy(handleAlpha = it)) }
+            Hint("調整時把手會亮 3 秒給你看位置（要先打開桌寵）。也可以長按把手直接上下拖。")
+        } else Hint("關掉的話，「收起寵物」就是完全關閉。")
+    }
     Group("輪盤項目與順序") {
         val chosen = cfg.menuItems()
         val others = MenuItem.entries.filter { it !in chosen }
@@ -702,6 +727,11 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
         Choice("上幾天", listOf(5 to "一～五", 6 to "一～六"), cfg.ttDays) { update(cfg.copy(ttDays = it)) }
         IntSlider("一天幾節", cfg.ttPeriods, 4..Timetable.MAX_PERIODS, " 節") { update(cfg.copy(ttPeriods = it, ttTimes = Timetable.timesCsv(Timetable.times(cfg.ttTimes, it)))) }
         SwitchRow("舉牌顯示下一節", cfg.ttBoard, "沒有釘選便利貼時，寵物舉著「下一節 數學」") { update(cfg.copy(ttBoard = it)) }
+        SwitchRow("📚 前一天晚上提醒作業", cfg.hwEve, "提醒明天要交的作業") { update(cfg.copy(hwEve = it)) }
+        if (cfg.hwEve) TimeRow("晚上幾點", cfg.hwEveAt) { update(cfg.copy(hwEveAt = it)) }
+        SwitchRow("📚 當天早上提醒作業", cfg.hwMorn, "提醒今天要交的（還有過期沒交的）") { update(cfg.copy(hwMorn = it)) }
+        if (cfg.hwMorn) TimeRow("早上幾點", cfg.hwMornAt) { update(cfg.copy(hwMornAt = it)) }
+        Hint("上課前的提醒也會多一句「📚 要交：…」。")
         var showTimes by remember { mutableStateOf(false) }
         TextButton(onClick = { showTimes = !showTimes }) { Text(if (showTimes) "收起每節時間 ▲" else "每節開始時間 ▼") }
         if (showTimes) {

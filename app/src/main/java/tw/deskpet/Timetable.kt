@@ -56,17 +56,19 @@ object Timetable {
 
 /** 鞦韆下掛的一張卡片 */
 data class SwingCard(val text: String, val at: Int, val kind: Int) {
-    companion object { const val REMIND = 0; const val CLASS = 1 }
+    companion object { const val REMIND = 0; const val CLASS = 1; const val HOMEWORK = 2 }
 }
 
 object SwingCards {
     /**
      * 今天接下來的提醒（最多 3 張），有課表的話第一張是下一節課。
      * @param reminders (觸發時間 ms, 文字)
+     * @param homework 今天要交的作業（綠色卡片，排在下一節課後面）
      */
-    fun build(next: Timetable.Slot?, reminders: List<Pair<Long, String>>, nowMs: Long, midnightMs: Long, nowMin: Int): List<SwingCard> {
+    fun build(next: Timetable.Slot?, reminders: List<Pair<Long, String>>, nowMs: Long, midnightMs: Long, nowMin: Int, homework: List<String> = emptyList()): List<SwingCard> {
         val out = ArrayList<SwingCard>()
         next?.let { out += SwingCard("第${it.period}節 ${it.course.name} ${it.course.room}".trim(), it.start, SwingCard.CLASS) }
+        homework.forEach { out += SwingCard("要交 $it", -1, SwingCard.HOMEWORK) }
         reminders.filter { it.first in (nowMs + 1) until midnightMs }.sortedBy { it.first }.forEach { (t, text) ->
             val m = nowMin + ((t - nowMs + 59_999) / 60_000).toInt()
             out += SwingCard("${Timestamps.hhmm(t)} $text", m, SwingCard.REMIND)
@@ -75,7 +77,7 @@ object SwingCards {
     }
 
     /** 快到了（5 分鐘內）：卡片變橘色、晃動 */
-    fun soon(c: SwingCard, nowMin: Int) = c.at - nowMin in 0..5
+    fun soon(c: SwingCard, nowMin: Int) = c.kind != SwingCard.HOMEWORK && c.at - nowMin in 0..5
 
     /** 太長的字省略 */
     fun clip(s: String, max: Int = 11) = if (s.length <= max) s else s.take(max - 1) + "…"

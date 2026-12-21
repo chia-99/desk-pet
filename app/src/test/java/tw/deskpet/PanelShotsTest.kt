@@ -70,7 +70,7 @@ class PanelShotsTest {
     @Test fun panels() {
         if (System.getProperty("shots") == null) return
         seed()
-        val itemState = androidx.compose.runtime.mutableStateOf(MenuItem.REMIND)
+        val itemState = androidx.compose.runtime.mutableStateOf(MenuItem.MEMO)
         val darkState = androidx.compose.runtime.mutableStateOf(false)
         rule.setContent {
             PetTheme(darkState.value) {

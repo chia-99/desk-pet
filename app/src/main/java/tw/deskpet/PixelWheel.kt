@@ -67,6 +67,15 @@ object PixelIcons {
         "marquee" to listOf(
             "............", "KKKKKKKKKKKK", "KDDDDDDDDDDK", "KDYDYYDYDYDK", "KDYDYDDYYYDK", "KDDDDDDDDDDK",
             "KKKKKKKKKKKK", ".....KK.....", ".....KK.....", ".....KK.....", "....KKKK....", "............"),
+        "memo" to listOf(
+            "..K.K.K.K...", ".KKKKKKKKKK.", ".KLLLLLLLLK.", ".KLKKKKKKLK.", ".KLLLLLLLLK.", ".KLKKKKKLLK.",
+            ".KLLLLLLLLK.", ".KLKKKKKKLK.", ".KLLLLLLLLK.", ".KLKKKLLRRK.", ".KLLLLLLRRK.", ".KKKKKKKKKK."),
+        "timetable" to listOf(
+            "..K......K..", ".RRRRRRRRRR.", ".RRRRRRRRRR.", ".KWWWWWWWWK.", ".KWBWBWBWBK.", ".KWWWWWWWWK.",
+            ".KWBWBWBWBK.", ".KWWWWWWWWK.", ".KWBWBWEWBK.", ".KWWWWWWWWK.", ".KKKKKKKKKK.", "............"),
+        "game" to listOf(
+            "....RRRR....", "...RRRRRR...", "...RRWRRR...", "...RRRRRR...", "....RRRR....", ".....KK.....",
+            ".....KK.....", "..KKKKKKKK..", ".KDDDDDDYDK.", ".KDDDDDDDDK.", ".KKKKKKKKKK.", "............"),
         "close" to listOf(
             "............", "..KK....KK..", "...KK..KK...", "....KKKK....", ".....KK.....", "....KKKK....",
             "...KK..KK...", "..KK....KK..", "............", "............", "............", "............"),
