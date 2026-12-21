@@ -742,11 +742,10 @@ class LogicTest {
     @Test fun wheelCardNeverCoversButtons() {
         // 一般手機、輪盤在中間：一定有地方放
         assertTrue(WheelSideLogic.cardSpot(354f, 400f, 8, true, 393f, 852f) != null)
-        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
+        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) for (wide in listOf(false, true)) {
             val r = wheelRadius(n).value
-            val cx = if (fanLeft) sw - 40f else 40f
-            for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
-                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh) ?: continue
+            for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
+                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh, wide) ?: continue
                 assertTrue("在畫面內 $sw $sh $n $c", c.x >= 0f && c.x + c.w <= sw && c.y >= 0f && c.w >= 72f && c.maxH >= 70f)
                 for (k in 0 until n) {
                     val (bx, by) = wheelSlot(k, n, fanLeft)
@@ -756,5 +755,116 @@ class LogicTest {
                 }
             }
         }
+    }
+
+    @Test fun weekPeekPrefersFullWidth() {
+        // 寵物在畫面中間：旁邊有地方放窄卡，但整週課表要放上下的全寬卡
+        val narrow = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f)!!
+        val wide = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f, wide = true)!!
+        assertTrue(narrow.w <= 170f)
+        assertTrue("整週要寬 $wide", wide.w >= 260f)
+    }
+
+    @Test fun reportDoneAndReminders() {
+        val today = LocalDate.of(2026, 12, 21)   // 週一
+        var r = Report(1, "自然", "植物觀察報告", today.plusDays(3))
+        assertEquals("還有 3 天", ReportLogic.dueText(r, today))
+        assertEquals(listOf("📑 自然 植物觀察報告 還有 3 天（週四交）"), ReportLogic.morningLines(listOf(r), today))
+        // 只有剩 3 天、1 天、當天會提醒
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(1)).isEmpty())
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(2)).first().contains("明天要交"))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).first().contains("今天要交"))
+        assertTrue(ReportLogic.overdue(r, today.plusDays(4)))
+        assertEquals("過期 1 天", ReportLogic.dueText(r, today.plusDays(4)))
+        assertEquals("週四 12/24", ReportLogic.dayText(r.due))
+        // 勾起來：完成、不提醒、隔天清掉；再勾一次取消
+        r = ReportLogic.toggle(r, today)
+        assertTrue(r.complete); assertEquals(today, r.done)
+        assertEquals("完成", ReportLogic.dueText(r, today))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).isEmpty())
+        assertEquals(1, ReportLogic.prune(listOf(r), today).size)
+        assertEquals(0, ReportLogic.prune(listOf(r), today.plusDays(1)).size)
+        assertEquals(null, ReportLogic.toggle(r, today).done)
+    }
+
+    @Test fun reportNthClass() {
+        val today = LocalDate.of(2026, 12, 21)   // 週一
+        val c = mapOf("2-1" to Course("自然"), "4-3" to Course("自然"), "1-1" to Course("國文"))
+        assertEquals(LocalDate.of(2026, 12, 22), ReportLogic.nthClassDate(c, "自然", today, 5, 1))   // 週二
+        assertEquals(LocalDate.of(2026, 12, 24), ReportLogic.nthClassDate(c, "自然", today, 5, 2))   // 週四
+        assertEquals(LocalDate.of(2026, 12, 29), ReportLogic.nthClassDate(c, "自然", today, 5, 3))   // 下週二
+        // 今天（週一）有國文：從明天算，第 1 次是下週一
+        assertEquals(LocalDate.of(2026, 12, 28), ReportLogic.nthClassDate(c, "國文", today, 5, 1))
+        // 課表上沒有：當作 n 週後
+        assertEquals(today.plusWeeks(2), ReportLogic.nthClassDate(c, "美術", today, 5, 2))
+    }
+
+    @Test fun reportSortEncodeAndHomework() {
+        val today = LocalDate.of(2026, 12, 21)
+        val a = Report(1, "國文", "讀書心得", today.plusDays(5))
+        val late = Report(2, "", "社會專題", today.minusDays(1))
+        val done = Report(3, "英文", "Poster", today.plusDays(1), today)
+        assertEquals(listOf(2L, 1L, 3L), ReportLogic.sorted(listOf(done, a, late), today).map { it.id })
+        assertEquals(2, ReportLogic.pending(listOf(a, late, done)))
+        val weird = Report(4, "自然\t", "題目\n第二行", today)
+        val back = ReportLogic.decode(ReportLogic.encode(listOf(a, late, done, weird)))
+        assertEquals(listOf(a, late, done), back.take(3))
+        assertEquals("題目 第二行", back[3].title)
+        // 舊格式（有步驟欄）也讀得懂：第 7 欄是完成日
+        val old = ReportLogic.decode("9\t自然\tX\t2026-12-30\t找資料|寫初稿\t0,1\t2026-12-21\n10\t\tY\t2026-12-30\t找資料\t\t")
+        assertEquals(LocalDate.of(2026, 12, 21), old[0].done); assertEquals(null, old[1].done)
+        // 課表紅點、鞦韆卡片：沒完成的當作同一天要交的作業
+        val hw = ReportLogic.asHomework(listOf(a, done))
+        assertEquals(1, hw.size); assertEquals("國文", hw[0].course); assertEquals(a.due, hw[0].due)
+        assertEquals(today.plusDays(7), ReportLogic.nextWeek(today))
+    }
+
+    @Test fun glanceShowsReports() {
+        val today = LocalDate.of(2026, 12, 21)
+        val g = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L,
+            listOf(Report(1, "自然", "植物觀察報告", today.plusDays(3)), Report(2, "", "專題", today.minusDays(2))))
+        assertEquals(2, g.reports.size)
+        assertTrue(g.reports[0].late)
+        assertEquals("自然 植物觀察報告 還有 3 天", g.reports[1].text)
+        assertTrue(!g.isEmpty)
+    }
+
+    @Test fun peekKeepsGlanceApart() {
+        // 看課表時：整週課表全寬放上下大的那邊，重點卡跟它不能疊到，也不能蓋到按鈕
+        for (sw in listOf(360f, 393f, 412f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
+            val r = wheelRadius(n).value
+            for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
+                val lay = WheelSideLogic.peekSpots(cx, cy, n, fanLeft, sw, sh)
+                val spots = listOfNotNull(lay.week, lay.glance)
+                for (c in spots) {
+                    assertTrue("在畫面內 $c", c.x >= 0f && c.x + c.w <= sw + 0.5f && c.y >= 0f && c.y + c.maxH <= sh + 0.5f)
+                    for (k in 0 until n) {
+                        val (bx, by) = wheelSlot(k, n, fanLeft)
+                        val l = cx + bx - 31f; val t = cy + by - 26f
+                        assertTrue("蓋到第 $k 顆 $sw $sh $n $fanLeft $cx $cy $c", !(l < c.x + c.w && l + 62f > c.x && t < c.y + c.maxH && t + 52f > c.y))
+                    }
+                }
+                val w = lay.week; val g = lay.glance
+                if (w != null && g != null) assertTrue("兩張疊到 $w $g", !(g.x < w.x + w.w && g.x + g.w > w.x && g.y < w.y + w.maxH && g.y + g.maxH > w.y))
+            }
+        }
+    }
+
+    @Test fun newSettingsRoundTrip() {
+        val c = PetConfig(ttPeek = false, ttEditBtn = false, reportRemind = false)
+        val m = c.toMap()
+        assertEquals(false, m["ttPeek"]); assertEquals(false, m["ttEditBtn"]); assertEquals(false, m["reportRemind"])
+        val d = PetConfig()
+        assertTrue(d.ttPeek && d.ttEditBtn && d.reportRemind)
+        assertEquals(5, listOf(MemoTabs.HOMEWORK, MemoTabs.REPORT, MemoTabs.REMIND, MemoTabs.NOTE, MemoTabs.COUNTDOWN).distinct().size)
+        assertEquals(1, MemoTabs.REPORT)
+    }
+
+    @Test fun weekPeekRows() {
+        val c = mapOf("1-1" to Course("國文"), "3-6" to Course("美術"), "6-8" to Course("社團"))
+        assertEquals(6, WheelSideLogic.weekRows(c, 5, 8))
+        assertEquals(8, WheelSideLogic.weekRows(c, 6, 8))
+        assertEquals(4, WheelSideLogic.weekRows(mapOf("1-1" to Course("國文")), 5, 8))
+        assertEquals(4, WheelSideLogic.weekRows(emptyMap(), 5, 8))
     }
 }

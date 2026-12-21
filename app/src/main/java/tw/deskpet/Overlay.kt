@@ -72,26 +72,49 @@ class HandleView(ctx: Context, private val density: Float) : View(ctx) {
         set(v) { if (field != v) { field = v; invalidate() } }
     var hot = false
         set(v) { if (field != v) { field = v; invalidate() } }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * density
-        pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
-    }
-    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val paint = Paint()
 
+    /**
+     * 像素風、不填色：階梯狀的半圓外框（深咖啡一圈＋內側米白一圈，淺色深色桌布都看得到），
+     * 中間透明，只有深咖啡的 2×2 小格子；按住時裡面淡淡亮橘色。
+     */
     override fun onDraw(c: Canvas) {
         val r = height / 2f
-        val ccx = if (right) r else width - r
-        val rr = r - ring.strokeWidth
-        fill.color = if (hot) 0xF0D9622B.toInt() else 0xD0D9622B.toInt()
-        c.drawCircle(ccx, r, rr, fill)
-        c.drawCircle(ccx, r, rr, ring)
-        // 小小的 2×2 格子（工具輪盤的樣子）；自己畫，舊手機沒有 🧰 表情符號
-        val s = width * 0.2f; val gap = width * 0.08f
-        val ix = width * (if (right) 0.55f else 0.45f)
+        val rows = 14
+        val cell = height / rows.toFloat()
+        val cols = kotlin.math.ceil(width / cell).toInt()
+        val ccx = if (right) r else width - r          // 圓心在螢幕外面那一側
+        fun geom(x: Int, y: Int): Boolean {
+            val cx = if (right) x * cell + cell / 2 else width - (x * cell + cell / 2)
+            val dx = cx - ccx; val dy = y * cell + cell / 2 - r
+            return dx * dx + dy * dy <= r * r
+        }
+        // x 從螢幕裡面往邊上數；超出視窗那一側（螢幕邊）也算圓的一部分，才不會在邊上多畫一條框
+        fun inside(x: Int, y: Int): Boolean = when {
+            y < 0 || y >= rows || x < 0 -> false
+            else -> geom(x, y) || (x >= cols && geom(cols - 1, y))
+        }
+        fun edge(x: Int, y: Int) = inside(x, y) && (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1))
+        for (y in 0 until rows) for (x in 0 until cols) {
+            if (!inside(x, y)) continue
+            val col = when {
+                edge(x, y) -> 0xFF3B2A20.toInt()
+                edge(x - 1, y) || edge(x + 1, y) || edge(x, y - 1) || edge(x, y + 1) -> 0xE6FFF8E7.toInt()
+                hot -> 0x66D9622B
+                else -> 0
+            }
+            if (col == 0) continue
+            paint.color = col
+            val left = if (right) x * cell else width - (x + 1) * cell
+            c.drawRect(left, y * cell, left + cell, (y + 1) * cell, paint)
+        }
+        // 2×2 小格子（工具輪盤的樣子）
+        paint.color = 0xFF3B2A20.toInt()
+        val s = cell * 1.2f; val gap = cell * 0.5f
+        val ix = width * (if (right) 0.6f else 0.4f)
         for (i in 0..1) for (j in 0..1) {
             val x = ix - s - gap / 2 + i * (s + gap); val y = r - s - gap / 2 + j * (s + gap)
-            c.drawRoundRect(x, y, x + s, y + s, s * 0.3f, s * 0.3f, icon)
+            c.drawRect(x, y, x + s, y + s, paint)
         }
     }
 }
@@ -230,5 +253,75 @@ object SwingPlace {
         val cx = if (cfg.swingRight) sw - poleLen + seatW / 2 + 10 * density else poleLen - seatW / 2 - 10 * density
         val top = (sh * cfg.swingY.coerceIn(0, 90) / 100f).coerceIn(0f, (sh - ropeLen - 60 * density).coerceAtLeast(0f))
         return SwingGeo(cx, top, ropeLen, seatW, if (cfg.swingRight) 1 else -1)
+    }
+}
+
+/**
+ * 手電筒開著時浮在寵物（或把手）旁邊的像素風「關燈」按鈕：和輪盤按鈕同一套樣子，
+ * 小手電筒的光一閃一閃（4 格動畫），按下去會陷進去。
+ */
+@SuppressLint("ViewConstructor")
+class TorchOffView(ctx: Context, private val density: Float) : View(ctx) {
+    var dark = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var down = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    val wPx get() = (92 * density).toInt()
+    val hPx get() = (50 * density).toInt()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 15 * density; typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+
+    override fun onDraw(c: Canvas) {
+        val d = density
+        val sh = 4 * d; val off = if (down) sh else 0f
+        val w = width - sh; val h = height - sh
+        val ink = if (dark) 0xFFF1E3D3.toInt() else 0xFF3B2A20.toInt()
+        val face = when { down -> 0xFFD9622B.toInt(); dark -> 0xFF2B2420.toInt(); else -> 0xFFFFF8E7.toInt() }
+        if (!down) { paint.color = ink; c.drawRect(sh, sh, sh + w, sh + h, paint) }
+        paint.color = ink; c.drawRect(off, off, off + w, off + h, paint)
+        val b = 3 * d
+        paint.color = face; c.drawRect(off + b, off + b, off + w - b, off + h - b, paint)
+        // 小手電筒，光每 150ms 換一格
+        val frame = ((android.os.SystemClock.uptimeMillis() / 150) % 4).toInt()
+        val reach = when (frame) { 0 -> 1; 1 -> 2; 2 -> 3; else -> 2 }
+        val cell = 3 * d
+        val ix = off + 8 * d; val iy = off + (h - cell * ICON.size) / 2
+        ICON.forEachIndexed { r, row ->
+            row.forEachIndexed { k, ch ->
+                val col = when (ch) {
+                    'K' -> ink
+                    'L' -> 0xFFFFE082.toInt()
+                    'O' -> 0xFFD9622B.toInt()
+                    'W' -> 0xFFFFF8E7.toInt()
+                    'Y' -> if (3 - r <= reach) 0xFFF5B400.toInt() else 0
+                    else -> 0
+                }
+                if (col != 0) { paint.color = col; c.drawRect(ix + k * cell, iy + r * cell, ix + (k + 1) * cell, iy + (r + 1) * cell, paint) }
+            }
+        }
+        text.color = if (down) Color.WHITE else ink
+        val tx = ix + cell * ICON[0].length + 6 * d
+        c.drawText("關燈", tx, off + h / 2 - (text.ascent() + text.descent()) / 2, text)
+        if (isAttachedToWindow) postInvalidateDelayed(150)
+    }
+
+    companion object {
+        /** 11×12 像素：上面三排是光（越上面越遠），下面是手電筒 */
+        val ICON = listOf(
+            "Y....Y....Y",
+            ".Y...Y...Y.",
+            "..Y..Y..Y..",
+            "...........",
+            "..KKKKKKK..",
+            "..KLLLLLK..",
+            "...KKKKK...",
+            "...KOOOK...",
+            "...KOWOK...",
+            "...KOOOK...",
+            "...KOOOK...",
+            "...KKKKK...",
+        )
     }
 }

@@ -106,6 +106,8 @@ object PetData {
     var noClassDate by mutableStateOf("")
     /** 作業（完成的隔天自動清掉） */
     val homework = mutableStateListOf<Homework>()
+    /** 報告（全部步驟做完的隔天自動清掉） */
+    val reports = mutableStateListOf<Report>()
     /** 🗒️ 記事要打開哪個分頁（[MemoTabs]，預設作業） */
     var memoTab by mutableIntStateOf(MemoTabs.HOMEWORK)
     /** 小遊戲：快跑前 5 名（公尺）、今天拿了多少親密度、掛機進度 */
@@ -176,6 +178,7 @@ object PetData {
         idleSave = p.getString("idleSave", "") ?: ""
         idleSeen = p.getLong("idleSeen", 0L)
         homework += HomeworkLogic.prune(HomeworkLogic.decode(p.getString("homework", "") ?: ""), LocalDate.now())
+        reports += ReportLogic.prune(ReportLogic.decode(p.getString("reports", "") ?: ""), LocalDate.now())
     }
 
     fun save(ctx: Context) {
@@ -219,6 +222,7 @@ object PetData {
             .putString("gameDate", gameDate)
             .putInt("gameGiven", gameGiven)
             .putString("homework", HomeworkLogic.encode(homework))
+            .putString("reports", ReportLogic.encode(reports))
             .apply()
     }
 
@@ -261,7 +265,7 @@ object PetData {
     /** 重新從儲存讀一次（匯入備份後用） */
     fun reload(ctx: Context) {
         reminders.clear(); notes.clear(); countdowns.clear(); decideLists.clear(); drawn.clear(); routineDone.clear()
-        courses.clear(); runnerTop.clear(); homework.clear()
+        courses.clear(); runnerTop.clear(); homework.clear(); reports.clear()
         loaded = false; load(ctx)
     }
 
@@ -288,6 +292,21 @@ object PetData {
         val keep = HomeworkLogic.prune(homework.toList(), LocalDate.now())
         if (keep.size != homework.size) { homework.clear(); homework += keep; save(ctx) }
     }
+    // ---- 報告 ----
+    fun addReport(ctx: Context, r: Report) { reports += r; save(ctx) }
+    fun removeReport(ctx: Context, r: Report) { reports.removeAll { it.id == r.id }; save(ctx) }
+    fun updateReport(ctx: Context, r: Report) {
+        val i = reports.indexOfFirst { it.id == r.id }
+        if (i >= 0) { reports[i] = r; save(ctx) }
+    }
+    /** 打勾／取消打勾 */
+    fun toggleReport(ctx: Context, r: Report) = updateReport(ctx, ReportLogic.toggle(r, LocalDate.now()))
+    fun pruneReports(ctx: Context) {
+        val keep = ReportLogic.prune(reports.toList(), LocalDate.now())
+        if (keep.size != reports.size) { reports.clear(); reports += keep; save(ctx) }
+    }
+    /** 課表紅點、鞦韆卡片：作業加上還沒做完的報告 */
+    fun dueThings(): List<Homework> = homework.toList() + ReportLogic.asHomework(reports.toList())
     fun toggleClassOff(ctx: Context) { noClassDate = if (classOffToday()) "" else today(); save(ctx) }
 
     // ---- 小遊戲 ----

@@ -2,6 +2,7 @@ package tw.deskpet
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,11 +65,11 @@ fun Onboarding(
         // 進度點
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             steps.indices.forEach { k ->
-                Box(Modifier.padding(end = 6.dp).size(if (k == i) 22.dp else 8.dp, 8.dp).clip(CircleShape)
+                Box(Modifier.padding(end = 6.dp).size(if (k == i) 22.dp else 8.dp, 8.dp).border(1.dp, pxInk)
                     .background(if (k <= i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant))
             }
             Spacer(Modifier.weight(1f))
-            if (!last) TextButton(onClick = { finish(false) }) { Text("全部略過") }
+            if (!last) PxTextButton(onClick = { finish(false) }) { Text("全部略過") }
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -86,7 +88,7 @@ fun Onboarding(
             Spacer(Modifier.height(20.dp))
             when (s.ok) {
                 true -> Text("✅ 已經開好了", fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 16.sp)
-                false -> OutlinedButton(onClick = s.action) { Text(s.button ?: "") }
+                false -> PxOutlinedButton(onClick = s.action) { Text(s.button ?: "") }
                 null -> Unit
             }
             if (s.required && s.ok == false) {
@@ -96,12 +98,12 @@ fun Onboarding(
         }
         // 下面的按鈕
         if (last) {
-            Button(onClick = { finish(true) }, enabled = perms.overlay, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("放出寵物！", fontSize = 17.sp) }
-            TextButton(onClick = { finish(false) }, modifier = Modifier.fillMaxWidth()) { Text(if (perms.overlay) "先不要，進設定" else "進設定（之後再開權限）") }
+            PxButton(onClick = { finish(true) }, enabled = perms.overlay, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("放出寵物！", fontSize = 17.sp) }
+            PxTextButton(onClick = { finish(false) }, modifier = Modifier.fillMaxWidth()) { Text(if (perms.overlay) "先不要，進設定" else "進設定（之後再開權限）") }
         } else Row(Modifier.fillMaxWidth()) {
-            if (i > 0) TextButton(onClick = { i-- }) { Text("‹ 上一步") }
+            if (i > 0) PxTextButton(onClick = { i-- }) { Text("‹ 上一步") }
             Spacer(Modifier.weight(1f))
-            Button(onClick = { i++ }, shape = RoundedCornerShape(24.dp)) {
+            PxButton(onClick = { i++ }) {
                 Text(if (s.ok == false) "略過 ›" else "下一步 ›")
             }
         }
