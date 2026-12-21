@@ -692,4 +692,69 @@ class LogicTest {
         assertTrue(PetConfig(handleAlpha = 0).handleOpacity() < PetConfig(handleAlpha = 2).handleOpacity())
         assertTrue(PetConfig().handleOn && !PetConfig().stashed)
     }
+
+    @Test fun wheelGlanceContent() {
+        val wed = LocalDate.of(2026, 12, 23)
+        val now = 1_000_000L; val mid = now + 8 * 3600_000L
+        val notes = listOf(Note(1, "最新"), Note(2, "買牛奶"), Note(3, "舊的"))
+        val hw = listOf(Homework(1, "國文", "作文", wed.minusDays(1)), Homework(2, "數學", "習作", wed.plusDays(1)),
+            Homework(3, "英文", "單字", wed.plusDays(2)), Homework(4, "物理", "報告", wed.plusDays(5)), Homework(5, "化學", "完成的", wed, done = wed))
+        val rs = listOf(now - 1 to "過了", now + 3600_000L to "喝水", now + 60_000L to "伸展", now + 7200_000L to "健身", mid + 1 to "明天")
+        val g = WheelSideLogic.glance(notes, 2, rs, hw, wed, now, mid)
+        assertEquals(listOf("📌 買牛奶", "最新"), g.notes.map { it.text })
+        assertEquals(2, g.reminders.size)
+        assertTrue(g.reminders[0].text.endsWith("伸展") && g.reminders[1].text.endsWith("喝水"))
+        assertEquals(listOf("國文 作文（過期）", "數學 習作 明天", "英文 單字 週五"), g.homework.map { it.text })
+        assertEquals(listOf(true, false, false), g.homework.map { it.late })
+        assertTrue(WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), wed, now, mid).isEmpty)
+    }
+
+    @Test fun timetablePeekAndEditSpot() {
+        val courses = mapOf("3-1" to Course("英文"), "3-2" to Course("數學"), "3-4" to Course("物理"), "2-1" to Course("國文"))
+        val times = Timetable.DEFAULT_TIMES.take(8)
+        val slots = Timetable.todaySlots(courses, times, 3)
+        assertEquals(listOf(1, 2, 4), slots.map { it.period })
+        assertEquals(2, Timetable.current(slots, times[1] + 10)?.period)    // 上課中
+        assertEquals(4, Timetable.current(slots, times[2] + 10)?.period)    // 第 3 節沒課：下一節
+        assertNull(Timetable.current(slots, 23 * 60))
+        // ✏️ 在課表按鈕往圓心一半的地方；在那裡算 ✏️，在按鈕上不算
+        val n = 7; val ti = 5
+        val (ex, ey) = WheelSideLogic.editSpot(ti, n, true)
+        assertTrue(WheelSideLogic.onEdit(ex + 5, ey - 5, ti, n, true))
+        val (bx, by) = wheelSlot(ti, n, true)
+        assertTrue(!WheelSideLogic.onEdit(bx, by, ti, n, true))
+        assertEquals(ti, wheelHit(bx, by, n, true, 1))
+        assertEquals(-1, wheelHit(ex, ey, n, true, 1))                    // ✏️ 的位置不會選到按鈕
+        assertTrue(!WheelSideLogic.onEdit(ex, ey, -1, n, true))
+    }
+
+    @Test fun homeworkSubjectsAndDue() {
+        val courses = mapOf("2-1" to Course("國文"), "1-3" to Course("英文"), "1-1" to Course("數學"), "1-2" to Course("數學"), "3-1" to Course(""))
+        assertEquals(listOf("數學", "英文", "國文"), HomeworkLogic.subjects(courses))
+        val today = LocalDate.of(2026, 12, 23); val next = LocalDate.of(2026, 12, 28)
+        assertEquals(next, HomeworkLogic.pickDue(0, today, next, 1, 1))
+        assertEquals(today.plusDays(1), HomeworkLogic.pickDue(1, today, next, 1, 1))
+        assertEquals(LocalDate.of(2027, 1, 5), HomeworkLogic.pickDue(2, today, next, 1, 5))       // 已經過了：明年
+        assertEquals(LocalDate.of(2027, 2, 28), HomeworkLogic.pickDue(2, today, next, 2, 31))     // 2 月沒有 31 號
+        assertEquals(LocalDate.of(2026, 12, 30), HomeworkLogic.pickDue(2, today, next, 12, 30))
+    }
+
+    @Test fun wheelCardNeverCoversButtons() {
+        // 一般手機、輪盤在中間：一定有地方放
+        assertTrue(WheelSideLogic.cardSpot(354f, 400f, 8, true, 393f, 852f) != null)
+        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
+            val r = wheelRadius(n).value
+            val cx = if (fanLeft) sw - 40f else 40f
+            for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
+                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh) ?: continue
+                assertTrue("在畫面內 $sw $sh $n $c", c.x >= 0f && c.x + c.w <= sw && c.y >= 0f && c.w >= 72f && c.maxH >= 70f)
+                for (k in 0 until n) {
+                    val (bx, by) = wheelSlot(k, n, fanLeft)
+                    val l = cx + bx - 31f; val t = cy + by - 26f
+                    val overlap = l < c.x + c.w && l + 62f > c.x && t < c.y + c.maxH && t + 52f > c.y
+                    assertTrue("蓋到第 $k 顆：sw=$sw sh=$sh n=$n fanLeft=$fanLeft cy=$cy $c", !overlap)
+                }
+            }
+        }
+    }
 }

@@ -307,7 +307,7 @@ private fun HomePage(cfg: PetConfig, update: (PetConfig) -> Unit, canDraw: Boole
     val out = running && !cfg.stashed
     Button(
         onClick = {
-            if (out) { if (cfg.handleOn) update(cfg.copy(stashed = true)) else PetService.stop(ctx) }
+            if (out) update(cfg.copy(stashed = true))
             else { if (cfg.stashed) update(cfg.copy(stashed = false)); if (!running) PetService.start(ctx) }
         },
         enabled = canDraw,
@@ -315,7 +315,7 @@ private fun HomePage(cfg: PetConfig, update: (PetConfig) -> Unit, canDraw: Boole
         colors = if (out) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
     ) { Text(if (out) (if (cfg.handleOn) "收起寵物（留把手）" else "收起寵物") else "放出寵物！") }
     if (running) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (cfg.stashed) "寵物收起來了，側邊的把手可以打開工具輪盤" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (!cfg.stashed) "" else if (cfg.handleOn) "寵物收起來了，側邊的把手可以打開工具輪盤" else "寵物收起來了，提醒照樣會跳出來", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { PetService.stop(ctx) }) { Text("完全關閉") }
     }
 
@@ -617,7 +617,12 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
             Choice("大小", listOf(0 to "小", 1 to "中", 2 to "大"), cfg.handleSize) { update(cfg.copy(handleSize = it)) }
             Choice("透明度", listOf(0 to "淡", 1 to "中", 2 to "深"), cfg.handleAlpha) { update(cfg.copy(handleAlpha = it)) }
             Hint("調整時把手會亮 3 秒給你看位置（要先打開桌寵）。也可以長按把手直接上下拖。")
-        } else Hint("關掉的話，「收起寵物」就是完全關閉。")
+        } else Hint("關掉的話，收起寵物後看不到把手，但提醒、睡覺提醒照樣會跳出來；要全部關掉按主頁的「完全關閉」。")
+    }
+    Group("輪盤旁邊") {
+        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，另一邊顯示便利貼、今天接下來的提醒、還沒交的作業；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        IntSlider("課表預覽停留", cfg.ttPeekSec, 1..5, " 秒") { update(cfg.copy(ttPeekSec = it)) }
+        Hint("手指滑到輪盤的「課表」上會預覽今天的課，離開後再留這麼久；同時內側冒出 ✏️，滑上去放開就是編輯課表。")
     }
     Group("輪盤項目與順序") {
         val chosen = cfg.menuItems()

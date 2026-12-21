@@ -35,7 +35,10 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.TextView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -153,9 +156,9 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             ACTION_WAKE -> { main.post { pets.forEach { it.wakeUp() } }; return START_STICKY }
             ACTION_TORCH_OFF -> { main.post { setTorch(false) }; return START_STICKY }
             // 通知列：收起來（留把手）、放出寵物、隱藏把手（＝關閉）
-            ACTION_STASH -> { if (cfg.handleOn) cfg.copy(stashed = true).save(prefs) else stopSelf(); return START_STICKY }
+            ACTION_STASH -> { cfg.copy(stashed = true).save(prefs); return START_STICKY }
             ACTION_SHOW -> { cfg.copy(stashed = false).save(prefs); return START_STICKY }
-            ACTION_HIDE_HANDLE -> { cfg.copy(handleOn = false).save(prefs); stopSelf(); return START_NOT_STICKY }
+            ACTION_HIDE_HANDLE -> { cfg.copy(handleOn = !cfg.handleOn).save(prefs); return START_STICKY }
         }
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTI_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -194,7 +197,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         runnerView?.let { runCatching { wm.removeView(it) } }; runnerView = null
         idleView?.let { runCatching { wm.removeView(it) } }; idleBtn?.let { runCatching { wm.removeView(it) } }
         tone?.release(); tone = null
-        closeSleep(false); closeWheel(); closePanel(); hideZone(); hideSwing(); hideHandle()
+        closeSleep(false); closeWheel(); closePanel(); hideZone(); hideSwing(); hideHandle(); removeCard()
         if (Torch.on.value) Torch.set(this, false)
         pets.forEach { it.remove() }
         pets.clear()
@@ -221,8 +224,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         // 設定裡的「掛機打怪」開關
         if (cfg.idleOn != old.idleOn) main.post { if (cfg.idleOn) { if (idleGame == null) startIdle(expand = true) } else stopIdle() }
         // 收起寵物／放出來、把手設定
-        if (cfg.stashed && !cfg.handleOn) { main.post { stopSelf() }; return }
-        if (cfg.stashed != old.stashed) main.post {
+        if (cfg.stashed != old.stashed || cfg.handleOn != old.handleOn) main.post {
             getSystemService(NotificationManager::class.java).notify(NOTI_ID, buildNotification())
             kick()
         }
@@ -241,12 +243,18 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
         while (pets.size > want) pets.removeAt(pets.size - 1).remove()
         while (pets.size < want) pets += Pet(pets.size)
+        if (want > 0) removeCard()
         pets.forEach { it.applyConfig(); it.styleBubble() }
     }
 
     /** 提醒、充電等事件：第一隻寵物醒來、跳起來說話（寵物收起來了就改發通知） */
     fun announce(text: String, cheer: Boolean = true, notifyIfNoPet: Boolean = true) = main.post {
-        if (pets.isEmpty()) { if (notifyIfNoPet) Reminders.notifyText(this, text); return@post }
+        if (pets.isEmpty()) {
+            // 寵物收起來：從把手那邊滑出一張卡（提醒類同時發通知）
+            showCard(text, cfg.bubbleSec + 2f)
+            if (notifyIfNoPet) Reminders.notifyText(this, text)
+            return@post
+        }
         // 寵物在戰鬥列裡打怪：先收起來，讓牠回到桌面提醒你
         if (idleGame != null && !idleCollapsed) { idleCollapsed = true; closeUpgrades(); layoutIdle() }
         kick()
@@ -849,6 +857,49 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     private fun toast(text: String) = main.post { android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show() }
 
+    // ================= 說話卡（寵物收起來時代替對話泡泡） =================
+    private var card: TextView? = null
+    private val hideCard = Runnable { removeCard() }
+
+    /** 從把手那一側滑出一張卡，停留 seconds 秒，點一下收掉 */
+    private fun showCard(text: String, seconds: Float) = main.post {
+        removeCard()
+        val (_, floor) = screenSize()
+        val right = cfg.handleRight
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(if (dark()) 0xFFEDE6E1.toInt() else 0xFF222222.toInt())
+            maxWidth = (240 * density).toInt()
+            val pad = (12 * density).toInt(); setPadding(pad, pad * 2 / 3, pad, pad * 2 / 3)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (dark()) 0xFF2B2622.toInt() else Color.WHITE)
+                setStroke((2 * density).toInt(), 0xFFD9622B.toInt())
+                val r = 14 * density; val k = 4 * density
+                cornerRadii = if (right) floatArrayOf(r, r, k, k, r, r, r, r) else floatArrayOf(k, k, r, r, r, r, r, r)
+            }
+            elevation = 6 * density
+            setOnClickListener { removeCard() }
+        }
+        val gap = (if (cfg.handleOn) handleShow else 0f) + 8 * density
+        val (_, hy) = handleCenter()
+        val lp = overlayParams(touchable = true).apply {
+            width = WindowManager.LayoutParams.WRAP_CONTENT; height = WindowManager.LayoutParams.WRAP_CONTENT
+            gravity = Gravity.TOP or (if (right) Gravity.END else Gravity.START)
+            x = gap.toInt(); y = (hy - 24 * density).coerceIn(24 * density, floor - 120 * density).toInt()
+        }
+        wm.addView(tv, lp)
+        tv.alpha = 0f; tv.translationX = (if (right) 40f else -40f) * density
+        tv.animate().alpha(1f).translationX(0f).setDuration(220).start()
+        card = tv
+        main.postDelayed(hideCard, (seconds * 1000).toLong())
+    }
+
+    private fun removeCard() {
+        main.removeCallbacks(hideCard)
+        card?.let { runCatching { wm.removeView(it) } }; card = null
+    }
+
     // ================= 鞦韆（拖曳時出現在右上角） =================
     private var swingView: SwingView? = null
     private var swingLp: WindowManager.LayoutParams? = null
@@ -985,23 +1036,41 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     /** 拖曳中打開的輪盤：手指還按著，放開時才決定選哪個 */
     private var wheelLive = false
     private val wheelHover = mutableStateOf(-1)
+    /** 滑過「課表」：預覽今天的課；✏️ 編輯小按鈕 */
+    private val wheelPeek = mutableStateOf(false)
+    private val wheelEdit = mutableStateOf(false)
     private var wheelItems: List<MenuItem> = emptyList()
     private var wheelCx = 0f; private var wheelCy = 0f; private var wheelFanLeft = true
 
     /** 手指移到 (rawX, rawY)：更新指到的那顆，回傳是否換了一顆 */
     private fun wheelHoverAt(rawX: Float, rawY: Float): Boolean {
-        val i = wheelHit((rawX - wheelCx) / density, (rawY - wheelCy) / density, wheelItems.size, wheelFanLeft, cfg.wheelHit)
+        val fx = (rawX - wheelCx) / density; val fy = (rawY - wheelCy) / density
+        val ti = wheelItems.indexOf(MenuItem.TIMETABLE)
+        // 課表預覽開著時，內側的 ✏️ 也能選
+        val i = if (wheelEdit.value && WheelSideLogic.onEdit(fx, fy, ti, wheelItems.size, wheelFanLeft)) WheelSideLogic.EDIT
+            else wheelHit(fx, fy, wheelItems.size, wheelFanLeft, cfg.wheelHit)
+        if (ti >= 0) {
+            if (i == ti || i == WheelSideLogic.EDIT) { main.removeCallbacks(endPeek); wheelPeek.value = true; wheelEdit.value = true }
+            else if (wheelPeek.value && (wheelHover.value == ti || wheelHover.value == WheelSideLogic.EDIT)) {
+                // 離開課表：預覽再留幾秒
+                main.removeCallbacks(endPeek); main.postDelayed(endPeek, cfg.ttPeekSec.coerceIn(1, 5) * 1000L)
+            }
+        }
         if (i == wheelHover.value) return false
         wheelHover.value = i
-        return i >= 0
+        return i >= 0 || i == WheelSideLogic.EDIT
     }
+
+    private val endPeek = Runnable { wheelPeek.value = false; if (wheelLive) wheelEdit.value = false }
 
     /** 拖曳中的輪盤放開：在某顆上就打開它，空白處什麼都不做 */
     private fun finishLiveWheel() {
-        val item = wheelItems.getOrNull(wheelHover.value)
+        val h = wheelHover.value
+        val item = wheelItems.getOrNull(h)
         val who = wheelPet
         closeWheel()
-        if (item != null) pick(item, who)
+        if (h == WheelSideLogic.EDIT) openPanel(MenuItem.TIMETABLE, ttEdit = true)
+        else if (item != null) pick(item, who)
     }
 
     private fun pick(item: MenuItem, who: Pet? = null) {
@@ -1009,6 +1078,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             MenuItem.TORCH -> setTorch(!Torch.on.value, who)
             else -> openPanel(item)
         }
+    }
+
+    /** 輪盤旁邊的重點卡內容 */
+    private fun glanceNow(): Glance? {
+        if (!cfg.wheelGlance) return null
+        val now = java.time.LocalDateTime.now()
+        val nowMs = System.currentTimeMillis()
+        val midnight = now.toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val rs = PetData.reminders.map { r -> (DateMath.nextFire(r, nowMs) ?: r.at) to r.text }
+        return WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, rs, PetData.homework, now.toLocalDate(), nowMs, midnight)
     }
 
     /** pet = null：從側邊把手打開（寵物收起來時） */
@@ -1031,18 +1110,31 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             pcy = (b.y + b.h * 0.6f) / density
             fanLeft = b.x + b.w / 2 > sw / 2
         } else {
-            val (hx, hy) = handleCenter()
-            pcx = hx / density; pcy = fit(hy) / density; fanLeft = cfg.handleRight
+            // 從把手打開：跟寵物拖進圓圈時同一個位置（離邊緣一樣遠），高度跟著把手
+            val (_, hy) = handleCenter()
+            val pw = PetPainter.boxSize(cfg, density).first.toFloat()
+            pcx = (if (cfg.handleRight) sw - zoneR * 0.5f - pw * 0.25f else zoneR * 0.5f + pw * 0.25f) / density
+            pcy = fit(hy) / density; fanLeft = cfg.handleRight
         }
         val owner = OverlayOwner()
         wheelItems = items; wheelFanLeft = fanLeft; wheelLive = live
         wheelCx = pcx * density; wheelCy = pcy * density
         wheelHover.value = -1
+        wheelPeek.value = false
+        wheelEdit.value = !live          // 點選模式：✏️ 一直在
+        val glance = glanceNow()
         val dk = dark()
         val v = owner.composeView(this) {
             PetTheme(dk) {
-                Wheel(items, pcx.dp, pcy.dp, onPick = { item -> val who = wheelPet; closeWheel(); pick(item, who) }, onClose = { closeWheel() },
-                    dark = dk, fanLeft = fanLeft, hover = wheelHover.value)
+                Box(Modifier.fillMaxSize()) {
+                    Wheel(items, pcx.dp, pcy.dp, onPick = { item -> val who = wheelPet; closeWheel(); pick(item, who) }, onClose = { closeWheel() },
+                        dark = dk, fanLeft = fanLeft, hover = wheelHover.value)
+                    WheelSide(
+                        items, pcx.dp, pcy.dp, fanLeft, wheelHover.value, dk, glance, wheelPeek.value, wheelEdit.value, weekday(), nowMin(),
+                        onGlance = { tab -> closeWheel(); openPanel(MenuItem.MEMO, tab = tab) },
+                        onEdit = { closeWheel(); openPanel(MenuItem.TIMETABLE, ttEdit = true) },
+                    )
+                }
             }
         }
         // 滑過去選時手指還在寵物視窗上，輪盤視窗不接收觸控
@@ -1059,6 +1151,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         wheelOwner?.destroy()
         wheelPet?.brain?.release(0f, 0f)
         wheel = null; wheelOwner = null; wheelPet = null; wheelLive = false; wheelHover.value = -1
+        main.removeCallbacks(endPeek); wheelPeek.value = false; wheelEdit.value = false
     }
 
     // ================= 功能面板 =================
@@ -1066,11 +1159,12 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private var panelOwner: OverlayOwner? = null
     private var panelLp: WindowManager.LayoutParams? = null
 
-    private fun openPanel(item: MenuItem) {
+    private fun openPanel(item: MenuItem, tab: Int = MemoTabs.HOMEWORK, ttEdit: Boolean = false) {
         closePanel()
+        if (item == MenuItem.MEMO) PetData.memoTab = tab
         val owner = OverlayOwner()
         val host = object : PanelHost {
-            override fun say(text: String) { pets.firstOrNull()?.say(text, cfg.bubbleSec.toFloat()) ?: toast(text) }
+            override fun say(text: String) { pets.firstOrNull()?.say(text, cfg.bubbleSec.toFloat()) ?: showCard(text, cfg.bubbleSec.toFloat()) }
             override fun cheer() { pets.firstOrNull()?.brain?.poke() }
             override fun close() = closePanel()
             override fun dragBy(dx: Float, dy: Float) {
@@ -1080,7 +1174,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             override fun startGame(id: String) { main.post { if (id == "runner") openRunner() else startIdle(expand = true) } }
         }
         val dk = dark()
-        val v = owner.composeView(this) { PetTheme(dk) { Panel(item, host, cfg.waterGoal) } }
+        val v = owner.composeView(this) { PetTheme(dk) { Panel(item, host, cfg.waterGoal, ttEdit) } }
         val (sw, _) = screenSize()
         val lp = overlayParams(touchable = true, focusable = item.focusable).apply {
             width = WindowManager.LayoutParams.WRAP_CONTENT; height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -1438,34 +1532,32 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     private fun saveSleep(st: Pair<String, Long>) = sleepPrefs.edit().putString("done", st.first).putLong("next", st.second).apply()
 
     private fun sleepCheck() {
-        if (!cfg.sleepOn || sleepPet != null || !screenOn) return   // 螢幕關著就等打開再提醒
+        if (!cfg.sleepOn || sleepView != null || !screenOn) return   // 螢幕關著就等打開再提醒
         val now = LocalDateTime.now()
         if (!SleepRemind.due(now, cfg.sleepAt, cfg.sleepUntil, cfg.sleepDays,
                 sleepPrefs.getString("done", "") ?: "", sleepPrefs.getLong("next", 0L))) return
         // 打字、全螢幕、開著輪盤或面板時先等等
         if (hiddenForFullscreen || KeyboardWatcher.keyboardTop > 0 || wheel != null || panel != null) return
-        val pet = pets.firstOrNull() ?: run {
-            // 寵物收起來了：改發通知
-            saveSleep(SleepRemind.afterShow(now, cfg.sleepAt, cfg.sleepUntil, cfg.sleepEvery, sleepPrefs.getString("done", "") ?: ""))
-            Reminders.notifyText(this, "🌙 ${cfg.sleepText}")
-            return
-        }
-        if (pet.brain.state == PetState.DRAGGED || pet.brain.state == PetState.TYPING) return
+        // 寵物收起來了也照樣跳出來（換成月亮）
+        val pet = pets.firstOrNull()
+        if (pet != null && (pet.brain.state == PetState.DRAGGED || pet.brain.state == PetState.TYPING)) return
         saveSleep(SleepRemind.afterShow(now, cfg.sleepAt, cfg.sleepUntil, cfg.sleepEvery, sleepPrefs.getString("done", "") ?: ""))
         showSleep(pet, now)
     }
 
     /** 設定頁的「現在試一次」：不影響今天的提醒紀錄 */
-    fun previewSleep() = main.post { if (sleepPet == null) pets.firstOrNull()?.let { showSleep(it, LocalDateTime.now(), preview = true) } }
+    fun previewSleep() = main.post { if (sleepView == null) showSleep(pets.firstOrNull(), LocalDateTime.now(), preview = true) }
 
     /** 跳到畫面中間、放大兩倍，提醒去睡覺 */
-    private fun showSleep(pet: Pet, now: LocalDateTime, preview: Boolean = false) {
+    private fun showSleep(pet: Pet?, now: LocalDateTime, preview: Boolean = false) {
         closeSleep(false)
         if (Torch.on.value) setTorch(false)
         val (sw, floor) = screenSize()
         val cx = sw / 2; val cy = floor * 0.42f
-        pet.bubble.visibility = View.GONE
-        pet.brain.leapTo(cx, cy, PetBrain.LEAP_ALERT, 0.8f)
+        if (pet != null) {
+            pet.bubble.visibility = View.GONE
+            pet.brain.leapTo(cx, cy, PetBrain.LEAP_ALERT, 0.8f)
+        }
         sleepPet = pet
         val (_, h2) = PetPainter.boxSize(cfg, density, 2f)
         val head = PetPainter.HEADROOM * PetPainter.unitPx(cfg, density, 2f)
@@ -1476,7 +1568,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val v = owner.composeView(this) {
             PetTheme(dk) {
                 SleepAlert(
-                    text, ((cy - h2 / 2 + head) / density).dp, ((cy + h2 / 2) / density).dp, snooze, dk,
+                    text, ((cy - h2 / 2 + head) / density).dp, ((cy + h2 / 2) / density).dp, snooze, dk, moon = pet == null,
                     onSleep = { if (!preview) saveSleep(SleepRemind.skipToday(LocalDateTime.now(), cfg.sleepAt, cfg.sleepUntil)); closeSleep(true) },
                     onSnooze = { if (!preview) saveSleep(SleepRemind.snooze(LocalDateTime.now(), cfg.sleepEvery)); closeSleep(false) },
                     onSkip = { if (!preview) saveSleep(SleepRemind.skipToday(LocalDateTime.now(), cfg.sleepAt, cfg.sleepUntil)); closeSleep(false) },
@@ -1488,7 +1580,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
         wm.addView(v, lp)
         sleepView = v; sleepOwner = owner
-        pet.bringToFront()          // 寵物疊在變暗的背景上面
+        pet?.bringToFront()         // 寵物疊在變暗的背景上面
         main.postDelayed(autoClose, (SleepRemind.SHOW_SEC * 1000).toLong())
     }
 
@@ -1569,17 +1661,21 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_pet)
             .setContentTitle(when { Torch.on.value -> "🔦 手電筒開著"; cfg.stashed -> "${cfg.name} 收起來了"; else -> "${cfg.name} 正在桌面上散步" })
-            .setContentText(if (cfg.stashed) "按住側邊的把手往內滑，打開工具輪盤" else "點這裡調整設定；拖到圓圈或雙擊打開功能輪盤")
+            .setContentText(when {
+                !cfg.stashed -> "點這裡調整設定；拖到圓圈或雙擊打開功能輪盤"
+                cfg.handleOn -> "按住側邊的把手往內滑，打開工具輪盤"
+                else -> "提醒照樣會跳出來；按「顯示把手」就能開輪盤"
+            })
             .setContentIntent(open)
             .setOngoing(true)
         val torchOff = if (Torch.on.value) Notification.Action.Builder(null, "關手電筒", act(3, ACTION_TORCH_OFF)).build() else null
         if (cfg.stashed) {
             b.addAction(Notification.Action.Builder(null, "放出寵物", act(4, ACTION_SHOW)).build())
-            b.addAction(torchOff ?: Notification.Action.Builder(null, "隱藏把手", act(5, ACTION_HIDE_HANDLE)).build())
+            b.addAction(torchOff ?: Notification.Action.Builder(null, if (cfg.handleOn) "隱藏把手" else "顯示把手", act(5, ACTION_HIDE_HANDLE)).build())
             return b.addAction(Notification.Action.Builder(null, "完全關閉", stop).build()).build()
         }
         b.addAction(Notification.Action.Builder(null, "叫醒", wake).build())
-        b.addAction(Notification.Action.Builder(null, "收起來", if (cfg.handleOn) act(6, ACTION_STASH) else stop).build())
+        b.addAction(Notification.Action.Builder(null, "收起來", act(6, ACTION_STASH)).build())
         return b.addAction(torchOff ?: Notification.Action.Builder(null, "完全關閉", stop).build()).build()
     }
 }

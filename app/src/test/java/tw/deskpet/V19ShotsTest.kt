@@ -96,7 +96,7 @@ class V19ShotsTest {
                 }
             }
         }
-        for (t in 0..2) {
+        for (t in 0..3) {
             rule.runOnUiThread { PetData.memoTab = t }
             save(grab(), "v19_memo_$t")
         }
