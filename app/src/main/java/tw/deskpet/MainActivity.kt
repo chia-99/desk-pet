@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
@@ -81,7 +83,7 @@ class MainActivity : ComponentActivity() {
             val openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
             PetTheme(dark) {
-                Surface(color = MaterialTheme.colorScheme.background) {
+                Surface(Modifier.fillMaxSize().pxDots(dark), color = Color.Transparent) {
                     if (!cfg.onboarded) Onboarding(
                         cfg, Perms(notifyOk.value, canDraw.value, batteryOk.value, a11yOn.value, exactOk.value),
                         askNotify = { if (Build.VERSION.SDK_INT >= 33) notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS) },
@@ -161,12 +163,14 @@ fun SettingsApp(
     val pageScroll = remember(page) { ScrollState(0) }
     val helpScroll = remember(help, helpTab) { ScrollState(0) }
     BackHandler(page != null || help) { if (help) help = false else page = null }
-    Scaffold(topBar = {
+    Scaffold(Modifier.pxDots(MaterialTheme.colorScheme.surface.luminance() < 0.5f), containerColor = Color.Transparent, topBar = {
         TopAppBar(
+            modifier = Modifier.pxBar(),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = pxFace),
             title = { Text(if (help) "📖 使用說明書" else page?.let { "${it.icon} ${it.title}" } ?: "桌寵", fontWeight = FontWeight.Bold) },
             navigationIcon = {
-                if (help) TextButton(onClick = { help = false }) { Text("‹ 返回", fontSize = 16.sp) }
-                else if (page != null) TextButton(onClick = { page = null }) { Text("‹ 返回", fontSize = 16.sp) }
+                if (help) PxTextButton(onClick = { help = false }) { Text("‹ 返回", fontSize = 16.sp) }
+                else if (page != null) PxTextButton(onClick = { page = null }) { Text("‹ 返回", fontSize = 16.sp) }
             },
             actions = {
                 if (page == null && !help) HelpButton(cfg.helpSeen != Manual.CURRENT) {
@@ -205,7 +209,7 @@ fun SettingsApp(
 @Composable
 private fun HelpButton(dot: Boolean, onClick: () -> Unit) {
     Box(Modifier.padding(end = 10.dp)) {
-        OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+        PxOutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
             Text("📖 說明", fontWeight = FontWeight.Bold)
         }
         if (dot) Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
@@ -215,17 +219,7 @@ private fun HelpButton(dot: Boolean, onClick: () -> Unit) {
 @Composable
 private fun HelpPage(tab: Int, setTab: (Int) -> Unit, openPage: (Page) -> Unit) {
     // 分頁：功能教學／更新日誌
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp)) {
-        listOf("功能教學", "更新日誌").forEachIndexed { i, t ->
-            val on = i == tab
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(19.dp))
-                    .background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent)
-                    .clickable { setTab(i) }.padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(t, fontWeight = FontWeight.Bold, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    }
+    PxSegments(listOf(0 to "功能教學", 1 to "更新日誌"), { it == tab }, Modifier.fillMaxWidth()) { setTab(it) }
     if (tab == 0) ManualList(openPage) else ChangelogList()
 }
 
@@ -233,13 +227,13 @@ private fun HelpPage(tab: Int, setTab: (Int) -> Unit, openPage: (Page) -> Unit) 
 private fun ManualList(openPage: (Page) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
     var open by rememberSaveable { mutableStateOf(setOf<String>()) }
-    OutlinedTextField(q, { q = it }, placeholder = { Text("🔍 搜尋功能，例如「鞦韆」") }, singleLine = true,
-        shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth())
+    PxField(q, { q = it }, placeholder = { Text("🔍 搜尋功能，例如「鞦韆」") }, singleLine = true,
+        modifier = Modifier.fillMaxWidth())
     val list = Manual.search(q)
     if (list.isEmpty()) Hint("找不到「$q」相關的說明")
     list.forEach { s ->
         val expanded = s.title in open || q.isNotBlank()
-        Card(Modifier.fillMaxWidth()) {
+        PxCard(Modifier.fillMaxWidth()) {
             Column(Modifier.clickable { open = if (s.title in open) open - s.title else open + s.title }.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.icon, fontSize = 18.sp, modifier = Modifier.width(30.dp))
@@ -255,7 +249,7 @@ private fun ManualList(openPage: (Page) -> Unit) {
                         }
                     }
                     s.page?.let { p ->
-                        OutlinedButton(onClick = { openPage(p) }, modifier = Modifier.padding(start = 30.dp, top = 6.dp)) { Text("前往「${p.title}」設定 ›") }
+                        PxOutlinedButton(onClick = { openPage(p) }, modifier = Modifier.padding(start = 30.dp, top = 6.dp)) { Text("前往「${p.title}」設定 ›") }
                     }
                 }
             }
@@ -267,15 +261,14 @@ private fun ManualList(openPage: (Page) -> Unit) {
 private fun ChangelogList() {
     Manual.CHANGELOG.forEachIndexed { i, r ->
         val now = i == 0
-        Card(
+        PxCard(
             Modifier.fillMaxWidth(),
-            border = if (now) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+            accent = now,
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("v${r.version}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    if (now) Text("目前版本", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp, vertical = 1.dp))
+                    if (now) PxTag("目前版本", Modifier.padding(start = 8.dp))
                     Spacer(Modifier.weight(1f))
                     Hint(r.date)
                 }
@@ -294,32 +287,32 @@ private fun HomePage(cfg: PetConfig, update: (PetConfig) -> Unit, canDraw: Boole
     val custom = remember(cfg.customStamp) { PetPainter.loadCustom(ctx) }
     Preview(cfg, custom)
     if (!canDraw) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        PxCard(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondaryContainer) {
             Column(Modifier.padding(16.dp)) {
                 Text("需要「顯示在其他應用程式上層」權限", fontWeight = FontWeight.Bold)
                 Text("寵物才能出現在桌面和其他 App 上面。", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = askOverlay) { Text("前往授權") }
+                PxButton(onClick = askOverlay) { Text("前往授權") }
             }
         }
     }
     // 寵物在桌面上 → 收起來（有開把手就留著側邊的輪盤把手）；收起來或沒開 → 放出來
     val out = running && !cfg.stashed
-    Button(
+    PxButton(
         onClick = {
             if (out) update(cfg.copy(stashed = true))
             else { if (cfg.stashed) update(cfg.copy(stashed = false)); if (!running) PetService.start(ctx) }
         },
         enabled = canDraw,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = if (out) ButtonDefaults.buttonColors(containerColor = Color(0xFF757575)) else ButtonDefaults.buttonColors(),
+        gray = out,
     ) { Text(if (out) (if (cfg.handleOn) "收起寵物（留把手）" else "收起寵物") else "放出寵物！") }
     if (running) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(if (!cfg.stashed) "" else if (cfg.handleOn) "寵物收起來了，側邊的把手可以打開工具輪盤" else "寵物收起來了，提醒照樣會跳出來", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = { PetService.stop(ctx) }) { Text("完全關閉") }
+        PxTextButton(onClick = { PetService.stop(ctx) }) { Text("完全關閉") }
     }
 
-    Card(Modifier.fillMaxWidth()) {
+    PxCard(Modifier.fillMaxWidth()) {
         Column {
             Page.entries.forEachIndexed { i, p ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -366,7 +359,7 @@ private fun Preview(cfg: PetConfig, custom: Bitmap?) {
     val (w, h) = PetPainter.boxSize(cfg, density)
     val dark = MaterialTheme.colorScheme.surface.red < 0.5f
     Box(
-        Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF2A2622) else Color(0xFFF1ECE4)),
+        Modifier.fillMaxWidth().height(190.dp).background(if (dark) Color(0xFF2A2622) else Color(0xFFFFF8E7)).border(3.dp, pxInk),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Text(cfg.name + if (pose == Pose.SLEEP) "  Zzz…" else "", Modifier.align(Alignment.TopStart).padding(12.dp), fontWeight = FontWeight.Bold)
@@ -385,8 +378,11 @@ private fun Preview(cfg: PetConfig, custom: Bitmap?) {
 
 @Composable
 private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(title, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-    Card(Modifier.fillMaxWidth()) {
+    Row(Modifier.padding(start = 2.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(Orange))
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+    }
+    PxCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
@@ -400,7 +396,7 @@ private fun IntSlider(label: String, value: Int, range: IntRange, unit: String =
         Label(label); Spacer(Modifier.weight(1f)); Text(show(value), style = MaterialTheme.typography.bodyMedium)
     }
     val n = (range.last - range.first) / step
-    Slider(
+    PxSlider(
         value.toFloat(), { onChange(range.first + ((it - range.first) / step).toInt().coerceIn(0, n) * step) },
         valueRange = range.first.toFloat()..range.last.toFloat(),
         steps = if (n <= 12) n - 1 else 0,
@@ -414,7 +410,7 @@ private fun SwitchRow(label: String, checked: Boolean, desc: String? = null, onC
             Text(label)
             if (desc != null) Hint(desc)
         }
-        Switch(checked, onChange)
+        PxToggle(checked, onChange)
     }
 }
 
@@ -423,7 +419,7 @@ private fun SwitchRow(label: String, checked: Boolean, desc: String? = null, onC
 private fun <T> Choice(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Label(label)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (v, name) -> FilterChip(v == selected, { onSelect(v) }, label = { Text(name) }) }
+        options.forEach { (v, name) -> PxChip(v == selected, { onSelect(v) }, label = { Text(name) }) }
     }
 }
 
@@ -434,7 +430,7 @@ private fun DropRow(label: String, options: List<Pair<String, String>>, selected
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Box {
-            TextButton(onClick = { open = true }) {
+            PxTextButton(onClick = { open = true }) {
                 Text((options.find { it.first == selected }?.second ?: selected) + " ▾", fontWeight = FontWeight.Bold)
             }
             DropdownMenu(open, { open = false }) {
@@ -452,7 +448,7 @@ private fun DaysRow(days: Int, onChange: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { i, d ->
             val on = days and (1 shl i) != 0
-            FilterChip(on, { val n = days xor (1 shl i); if (n != 0) onChange(n) }, label = { Text(d) })
+            PxChip(on, { val n = days xor (1 shl i); if (n != 0) onChange(n) }, label = { Text(d) })
         }
     }
 }
@@ -474,7 +470,7 @@ private fun TimeRow(label: String, minutes: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun SmallStep(t: String, onClick: () -> Unit) =
-    Box(Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(28.dp).background(pxFace).border(2.dp, pxInk).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Text(t, fontWeight = FontWeight.Bold)
     }
 
@@ -494,16 +490,15 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     }
     Preview(cfg, custom)
     Group("角色") {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(!cfg.useCustomImage && cfg.species == "crab", { update(cfg.copy(useCustomImage = false, species = "crab")) }, SegmentedButtonDefaults.itemShape(0, 4)) { Text("🦀 螃蟹", maxLines = 1) }
-            SegmentedButton(!cfg.useCustomImage && cfg.species == "penguin", { update(cfg.copy(useCustomImage = false, species = "penguin")) }, SegmentedButtonDefaults.itemShape(1, 4)) { Text("🐧 企鵝", maxLines = 1) }
-            SegmentedButton(!cfg.useCustomImage && cfg.species == "snowman", { update(cfg.copy(useCustomImage = false, species = "snowman")) }, SegmentedButtonDefaults.itemShape(2, 4)) { Text("⛄ 雪人", maxLines = 1) }
-            SegmentedButton(cfg.useCustomImage, {
-                if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
-            }, SegmentedButtonDefaults.itemShape(3, 4)) { Text("🖼 自訂", maxLines = 1) }
+        PxSegments(
+            listOf("crab" to "🦀 螃蟹", "penguin" to "🐧 企鵝", "snowman" to "⛄ 雪人", "custom" to "🖼 自訂"),
+            { if (it == "custom") cfg.useCustomImage else !cfg.useCustomImage && cfg.species == it }, Modifier.fillMaxWidth(),
+        ) { v ->
+            if (v != "custom") update(cfg.copy(useCustomImage = false, species = v))
+            else if (custom == null) picker.launch("image/*") else update(cfg.copy(useCustomImage = true))
         }
         if (cfg.useCustomImage) {
-            OutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
+            PxOutlinedButton(onClick = { picker.launch("image/*") }) { Text("換一張圖片") }
             Hint("建議用去背的 PNG，角色面朝左。寵物會自動彈跳、擠壓、翻面。")
         } else {
             val penguin = cfg.species == "penguin" || cfg.species == "snowman"   // 企鵝、雪人：顏色＝圍巾
@@ -521,7 +516,7 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
             }
             val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(cfg.color, it) }
             Label("色相微調")
-            Slider(hsv[0], { h -> update(cfg.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(h, max(hsv[1], 0.5f), max(hsv[2], 0.6f))))) }, valueRange = 0f..360f)
+            PxSlider(hsv[0], { h -> update(cfg.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(h, max(hsv[1], 0.5f), max(hsv[2], 0.6f))))) }, valueRange = 0f..360f)
             }
         }
     }
@@ -534,7 +529,7 @@ private fun LookPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         Accessory.entries.forEach { a ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(a.label, Modifier.weight(1f), color = if (PetData.unlocked(a)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
-                if (PetData.unlocked(a)) Switch(PetData.wearing(a), { PetData.setAccessory(ctx, a, it) })
+                if (PetData.unlocked(a)) PxToggle(PetData.wearing(a), { PetData.setAccessory(ctx, a, it) })
                 else Text("🔒 需要 ${a.need}（目前 ${PetData.affection}）", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -620,9 +615,10 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         } else Hint("關掉的話，收起寵物後看不到把手，但提醒、睡覺提醒照樣會跳出來；要全部關掉按主頁的「完全關閉」。")
     }
     Group("輪盤旁邊") {
-        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，另一邊顯示便利貼、今天接下來的提醒、還沒交的作業；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
-        IntSlider("課表預覽停留", cfg.ttPeekSec, 1..5, " 秒") { update(cfg.copy(ttPeekSec = it)) }
-        Hint("手指滑到輪盤的「課表」上會預覽今天的課，離開後再留這麼久；同時內側冒出 ✏️，滑上去放開就是編輯課表。")
+        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，另一邊顯示便利貼、今天接下來的提醒、還沒交的作業和報告；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        SwitchRow("滑過課表時預覽", cfg.ttPeek, "手指滑到輪盤的「課表」上，另一邊顯示今天的課") { update(cfg.copy(ttPeek = it)) }
+        if (cfg.ttPeek) IntSlider("課表預覽停留", cfg.ttPeekSec, 1..5, " 秒") { update(cfg.copy(ttPeekSec = it)) }
+        SwitchRow("課表旁的 ✏️ 編輯鈕", cfg.ttEditBtn, "課表按鈕內側的小 ✏️，滑上去放開就是編輯課表") { update(cfg.copy(ttEditBtn = it)) }
     }
     Group("輪盤項目與順序") {
         val chosen = cfg.menuItems()
@@ -630,15 +626,15 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         fun save(list: List<MenuItem>) = update(cfg.withMenu(list))
         chosen.forEachIndexed { i, m ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(true, { save(chosen - m) })
+                PxCheck(true, { save(chosen - m) })
                 Text("${m.icon} ${m.label}", Modifier.weight(1f))
-                TextButton(onClick = { save(chosen.toMutableList().apply { add(i - 1, removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
-                TextButton(onClick = { save(chosen.toMutableList().apply { add(i + 1, removeAt(i)) }) }, enabled = i < chosen.size - 1) { Text("↓") }
+                PxTextButton(onClick = { save(chosen.toMutableList().apply { add(i - 1, removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
+                PxTextButton(onClick = { save(chosen.toMutableList().apply { add(i + 1, removeAt(i)) }) }, enabled = i < chosen.size - 1) { Text("↓") }
             }
         }
         others.forEach { m ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(false, { save(chosen + m) })
+                PxCheck(false, { save(chosen + m) })
                 Text("${m.icon} ${m.label}", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -680,7 +676,7 @@ private fun A11yStatus(on: Boolean, open: () -> Unit) {
     if (on) Hint("✅ 無障礙服務已開啟（只偵測鍵盤位置和全螢幕，不讀取文字）")
     else {
         Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤位置和是否全螢幕，不會讀取你打的字。")
-        OutlinedButton(onClick = open) { Text("前往無障礙設定") }
+        PxOutlinedButton(onClick = open) { Text("前往無障礙設定") }
     }
 }
 
@@ -689,14 +685,14 @@ private fun NotifyPage(cfg: PetConfig, update: (PetConfig) -> Unit, exactOk: Boo
     val ctx = LocalContext.current
     Group("提醒") {
         Hint("提醒的聲音、震動、橫幅都由系統的通知設定控制。")
-        OutlinedButton(onClick = {
+        PxOutlinedButton(onClick = {
             ctx.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, "remind"))
         }) { Text("提醒的音效與震動設定") }
         if (exactOk) Hint("✅ 提醒會準時響")
         else if (Build.VERSION.SDK_INT >= 31) {
             Hint("沒有「鬧鐘與提醒」權限，提醒可能晚幾分鐘。")
-            OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}"))) }) { Text("允許準時提醒") }
+            PxOutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}"))) }) { Text("允許準時提醒") }
         }
     }
     Group("勿擾時段") {
@@ -722,9 +718,9 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
             if (cfg.sleepEvery > 0) TimeRow("提醒到幾點", cfg.sleepUntil) { update(cfg.copy(sleepUntil = it)) }
             DaysRow(cfg.sleepDays) { update(cfg.copy(sleepDays = it)) }
             var t by remember(cfg.sleepText) { mutableStateOf(cfg.sleepText) }
-            OutlinedTextField(t, { t = it; if (it.isNotBlank()) update(cfg.copy(sleepText = it)) }, label = { Text("提醒的話") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            PxField(t, { t = it; if (it.isNotBlank()) update(cfg.copy(sleepText = it)) }, label = { Text("提醒的話") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Hint("按「去睡了」或「今天不再提醒」今天就不會再出現；打字、看全螢幕影片時會等你結束。")
-            OutlinedButton(onClick = { PetService.instance?.previewSleep() }, enabled = PetService.running.value) { Text("現在試一次") }
+            PxOutlinedButton(onClick = { PetService.instance?.previewSleep() }, enabled = PetService.running.value) { Text("現在試一次") }
         }
     }
     Group("📅 課表") {
@@ -736,9 +732,10 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
         if (cfg.hwEve) TimeRow("晚上幾點", cfg.hwEveAt) { update(cfg.copy(hwEveAt = it)) }
         SwitchRow("📚 當天早上提醒作業", cfg.hwMorn, "提醒今天要交的（還有過期沒交的）") { update(cfg.copy(hwMorn = it)) }
         if (cfg.hwMorn) TimeRow("早上幾點", cfg.hwMornAt) { update(cfg.copy(hwMornAt = it)) }
+        SwitchRow("📑 報告快到期提醒", cfg.reportRemind, "交報告前 3 天、前 1 天和當天早上（用上面「早上幾點」的時間），提醒還剩幾天、做到哪一步") { update(cfg.copy(reportRemind = it)) }
         Hint("上課前的提醒也會多一句「📚 要交：…」。")
         var showTimes by remember { mutableStateOf(false) }
-        TextButton(onClick = { showTimes = !showTimes }) { Text(if (showTimes) "收起每節時間 ▲" else "每節開始時間 ▼") }
+        PxTextButton(onClick = { showTimes = !showTimes }) { Text(if (showTimes) "收起每節時間 ▲" else "每節開始時間 ▼") }
         if (showTimes) {
             val times = cfg.periodTimes()
             times.forEachIndexed { i, t ->
@@ -787,12 +784,12 @@ private fun ChatPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         if (cfg.chatty) Choice("說話頻率", listOf(0 to "少", 1 to "中", 2 to "多"), cfg.chatFreq) { update(cfg.copy(chatFreq = it)) }
     }
     Group("名字與台詞") {
-        OutlinedTextField(cfg.name, { update(cfg.copy(name = it)) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
+        PxField(cfg.name, { update(cfg.copy(name = it)) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        PxField(
             cfg.phrases, { update(cfg.copy(phrases = it)) },
             label = { Text("台詞（一行一句）") }, minLines = 4, modifier = Modifier.fillMaxWidth(),
         )
-        TextButton(onClick = { update(cfg.copy(phrases = PetConfig.DEFAULT_PHRASES)) }) { Text("恢復預設台詞") }
+        PxTextButton(onClick = { update(cfg.copy(phrases = PetConfig.DEFAULT_PHRASES)) }) { Text("恢復預設台詞") }
     }
 }
 
@@ -804,7 +801,7 @@ private fun AppPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
     }
     Group("啟動") {
         SwitchRow("開機後自動放出寵物", cfg.bootStart) { update(cfg.copy(bootStart = it)) }
-        OutlinedButton(onClick = { update(cfg.copy(onboarded = false)) }) { Text("重新看一次權限引導") }
+        PxOutlinedButton(onClick = { update(cfg.copy(onboarded = false)) }) { Text("重新看一次權限引導") }
     }
     Group("關於") {
         Text("桌寵 v${Manual.CURRENT}")
@@ -831,14 +828,14 @@ private fun DataPage(update: (PetConfig) -> Unit) {
     Group("備份") {
         Hint("設定、提醒、便利貼、倒數日、喝水紀錄、親密度都會存進一個檔案。")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { exporter.launch("桌寵備份-${java.time.LocalDate.now()}.json") }) { Text("匯出備份") }
-            OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("從備份還原") }
+            PxButton(onClick = { exporter.launch("桌寵備份-${java.time.LocalDate.now()}.json") }) { Text("匯出備份") }
+            PxOutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("從備份還原") }
         }
     }
     Group("重設") {
-        OutlinedButton(onClick = { confirm = "affection" }) { Text("重設親密度與配件") }
-        OutlinedButton(onClick = { confirm = "settings" }) { Text("所有設定恢復預設") }
-        OutlinedButton(onClick = { confirm = "data" }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("清除所有資料") }
+        PxOutlinedButton(onClick = { confirm = "affection" }) { Text("重設親密度與配件") }
+        PxOutlinedButton(onClick = { confirm = "settings" }) { Text("所有設定恢復預設") }
+        PxOutlinedButton(onClick = { confirm = "data" }, danger = true) { Text("清除所有資料") }
         Hint("清除資料會刪掉提醒、便利貼、倒數日、喝水紀錄、親密度和決定清單，設定會保留。")
     }
     confirm?.let { what ->
@@ -847,7 +844,7 @@ private fun DataPage(update: (PetConfig) -> Unit) {
             onDismissRequest = { confirm = null },
             title = { Text("確定嗎？") }, text = { Text(msg) },
             confirmButton = {
-                TextButton(onClick = {
+                PxTextButton(onClick = {
                     when (what) {
                         "affection" -> { PetData.affection = 0; PetData.hat = ""; PetData.glasses = false; PetData.scarf = false; PetData.save(ctx) }
                         "settings" -> update(PetConfig())
@@ -856,7 +853,7 @@ private fun DataPage(update: (PetConfig) -> Unit) {
                     confirm = null
                 }) { Text("確定") }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
+            dismissButton = { PxTextButton(onClick = { confirm = null }) { Text("取消") } },
         )
     }
 }

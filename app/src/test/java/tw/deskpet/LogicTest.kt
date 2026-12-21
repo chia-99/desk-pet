@@ -757,4 +757,72 @@ class LogicTest {
             }
         }
     }
+
+    @Test fun reportProgressAndReminders() {
+        val today = LocalDate.of(2026, 12, 21)
+        var r = Report(1, "自然", "植物觀察報告", today.plusDays(3))
+        assertEquals(ReportLogic.DEFAULT_STEPS, r.steps)
+        assertEquals("找資料", r.nextStep)
+        r = ReportLogic.toggle(r, 0, today); r = ReportLogic.toggle(r, 1, today)
+        assertEquals("2/4", ReportLogic.progress(r))
+        assertEquals("修改", r.nextStep)
+        assertEquals("還有 3 天", ReportLogic.dueText(r, today))
+        assertEquals(listOf("📑 自然 植物觀察報告 還有 3 天，進度 2/4（修改）"), ReportLogic.morningLines(listOf(r), today))
+        // 只有剩 3 天、1 天、當天會提醒
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(1)).isEmpty())
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(2)).first().contains("明天要交"))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).first().contains("今天要交"))
+        // 過期
+        assertTrue(ReportLogic.overdue(r, today.plusDays(4)))
+        assertEquals("過期 1 天", ReportLogic.dueText(r, today.plusDays(4)))
+        // 取消打勾
+        assertEquals("1/4", ReportLogic.progress(ReportLogic.toggle(r, 1, today)))
+        // 全部做完：記完成日、不提醒、隔天清掉
+        r = ReportLogic.toggle(ReportLogic.toggle(r, 2, today), 3, today)
+        assertTrue(r.complete); assertEquals(today, r.finished)
+        assertEquals("完成", ReportLogic.dueText(r, today))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).isEmpty())
+        assertEquals(1, ReportLogic.prune(listOf(r), today).size)
+        assertEquals(0, ReportLogic.prune(listOf(r), today.plusDays(1)).size)
+        assertEquals(null, ReportLogic.toggle(r, 3, today).finished)
+    }
+
+    @Test fun reportSortEncodeAndHomework() {
+        val today = LocalDate.of(2026, 12, 21)
+        val a = Report(1, "國文", "讀書心得", today.plusDays(5), listOf("讀書", "寫心得"))
+        val late = Report(2, "", "社會專題", today.minusDays(1))
+        val done = Report(3, "英文", "Poster", today.plusDays(1), listOf("畫"), setOf(0), today)
+        assertEquals(listOf(2L, 1L, 3L), ReportLogic.sorted(listOf(done, a, late), today).map { it.id })
+        assertEquals(2, ReportLogic.pending(listOf(a, late, done)))
+        val weird = Report(4, "自然\t", "題目\n第二行", today, listOf("a|b", "c"), setOf(1))
+        val back = ReportLogic.decode(ReportLogic.encode(listOf(a, late, done, weird)))
+        assertEquals(listOf(a, late, done), back.take(3))
+        assertEquals(listOf("a/b", "c"), back[3].steps)
+        assertEquals(setOf(1), back[3].done)
+        assertEquals(ReportLogic.DEFAULT_STEPS, ReportLogic.decode("9\t\tX\t2026-12-30").single().steps)
+        // 課表紅點、鞦韆卡片：沒做完的當作同一天要交的作業
+        val hw = ReportLogic.asHomework(listOf(a, done))
+        assertEquals(1, hw.size); assertEquals("國文", hw[0].course); assertEquals(a.due, hw[0].due)
+        assertEquals(today.plusDays(7), ReportLogic.nextWeek(today))
+    }
+
+    @Test fun glanceShowsReports() {
+        val today = LocalDate.of(2026, 12, 21)
+        val g = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L,
+            listOf(Report(1, "自然", "植物觀察報告", today.plusDays(3), done = setOf(0, 1)), Report(2, "", "專題", today.minusDays(2))))
+        assertEquals(2, g.reports.size)
+        assertTrue(g.reports[0].late)
+        assertEquals("自然 植物觀察報告 2/4 · 還有 3 天", g.reports[1].text)
+        assertTrue(!g.isEmpty)
+    }
+
+    @Test fun newSettingsRoundTrip() {
+        val c = PetConfig(ttPeek = false, ttEditBtn = false, reportRemind = false)
+        val m = c.toMap()
+        assertEquals(false, m["ttPeek"]); assertEquals(false, m["ttEditBtn"]); assertEquals(false, m["reportRemind"])
+        val d = PetConfig()
+        assertTrue(d.ttPeek && d.ttEditBtn && d.reportRemind)
+        assertEquals(5, listOf(MemoTabs.HOMEWORK, MemoTabs.REPORT, MemoTabs.REMIND, MemoTabs.NOTE, MemoTabs.COUNTDOWN).distinct().size)
+        assertEquals(1, MemoTabs.REPORT)
+    }
 }

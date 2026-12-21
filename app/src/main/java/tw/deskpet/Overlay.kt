@@ -232,3 +232,73 @@ object SwingPlace {
         return SwingGeo(cx, top, ropeLen, seatW, if (cfg.swingRight) 1 else -1)
     }
 }
+
+/**
+ * 手電筒開著時浮在寵物（或把手）旁邊的像素風「關燈」按鈕：和輪盤按鈕同一套樣子，
+ * 小手電筒的光一閃一閃（4 格動畫），按下去會陷進去。
+ */
+@SuppressLint("ViewConstructor")
+class TorchOffView(ctx: Context, private val density: Float) : View(ctx) {
+    var dark = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var down = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    val wPx get() = (92 * density).toInt()
+    val hPx get() = (50 * density).toInt()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 15 * density; typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+
+    override fun onDraw(c: Canvas) {
+        val d = density
+        val sh = 4 * d; val off = if (down) sh else 0f
+        val w = width - sh; val h = height - sh
+        val ink = if (dark) 0xFFF1E3D3.toInt() else 0xFF3B2A20.toInt()
+        val face = when { down -> 0xFFD9622B.toInt(); dark -> 0xFF2B2420.toInt(); else -> 0xFFFFF8E7.toInt() }
+        if (!down) { paint.color = ink; c.drawRect(sh, sh, sh + w, sh + h, paint) }
+        paint.color = ink; c.drawRect(off, off, off + w, off + h, paint)
+        val b = 3 * d
+        paint.color = face; c.drawRect(off + b, off + b, off + w - b, off + h - b, paint)
+        // 小手電筒，光每 150ms 換一格
+        val frame = ((android.os.SystemClock.uptimeMillis() / 150) % 4).toInt()
+        val reach = when (frame) { 0 -> 1; 1 -> 2; 2 -> 3; else -> 2 }
+        val cell = 3 * d
+        val ix = off + 8 * d; val iy = off + (h - cell * ICON.size) / 2
+        ICON.forEachIndexed { r, row ->
+            row.forEachIndexed { k, ch ->
+                val col = when (ch) {
+                    'K' -> ink
+                    'L' -> 0xFFFFE082.toInt()
+                    'O' -> 0xFFD9622B.toInt()
+                    'W' -> 0xFFFFF8E7.toInt()
+                    'Y' -> if (3 - r <= reach) 0xFFF5B400.toInt() else 0
+                    else -> 0
+                }
+                if (col != 0) { paint.color = col; c.drawRect(ix + k * cell, iy + r * cell, ix + (k + 1) * cell, iy + (r + 1) * cell, paint) }
+            }
+        }
+        text.color = if (down) Color.WHITE else ink
+        val tx = ix + cell * ICON[0].length + 6 * d
+        c.drawText("關燈", tx, off + h / 2 - (text.ascent() + text.descent()) / 2, text)
+        if (isAttachedToWindow) postInvalidateDelayed(150)
+    }
+
+    companion object {
+        /** 11×12 像素：上面三排是光（越上面越遠），下面是手電筒 */
+        val ICON = listOf(
+            "Y....Y....Y",
+            ".Y...Y...Y.",
+            "..Y..Y..Y..",
+            "...........",
+            "..KKKKKKK..",
+            "..KLLLLLK..",
+            "...KKKKK...",
+            "...KOOOK...",
+            "...KOWOK...",
+            "...KOOOK...",
+            "...KOOOK...",
+            "...KKKKK...",
+        )
+    }
+}

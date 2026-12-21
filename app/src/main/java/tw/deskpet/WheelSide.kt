@@ -29,8 +29,8 @@ import kotlin.math.sin
 
 /** 輪盤旁邊的重點卡：每一行文字，late = 過期（紅色） */
 data class GlanceLine(val text: String, val late: Boolean = false)
-data class Glance(val notes: List<GlanceLine>, val reminders: List<GlanceLine>, val homework: List<GlanceLine>) {
-    val isEmpty get() = notes.isEmpty() && reminders.isEmpty() && homework.isEmpty()
+data class Glance(val notes: List<GlanceLine>, val reminders: List<GlanceLine>, val homework: List<GlanceLine>, val reports: List<GlanceLine> = emptyList()) {
+    val isEmpty get() = notes.isEmpty() && reminders.isEmpty() && homework.isEmpty() && reports.isEmpty()
 }
 
 /** 輪盤旁邊顯示什麼（不依賴 Android，方便測試） */
@@ -90,7 +90,7 @@ object WheelSideLogic {
      */
     fun glance(
         notes: List<Note>, pinned: Long, reminders: List<Pair<Long, String>>, homework: List<Homework>,
-        today: LocalDate, nowMs: Long, midnightMs: Long,
+        today: LocalDate, nowMs: Long, midnightMs: Long, reports: List<Report> = emptyList(),
     ): Glance {
         val pin = notes.find { it.id == pinned }
         val ns = (listOfNotNull(pin?.let { GlanceLine("📌 ${it.text}") }) +
@@ -101,7 +101,11 @@ object WheelSideLogic {
             val late = HomeworkLogic.overdue(h, today)
             GlanceLine(h.label() + if (late) "（過期）" else " " + HomeworkLogic.dueText(h, today).substringBefore(' '), late)
         }
-        return Glance(ns, rs, hw)
+        // 報告：還沒做完的最近 2 份，「自然 植物觀察報告 2/4 · 還有 3 天」
+        val rp = ReportLogic.sorted(reports.filter { !it.complete }, today).take(2).map { r ->
+            GlanceLine("${r.label()} ${ReportLogic.progress(r)} · ${ReportLogic.dueText(r, today)}", ReportLogic.overdue(r, today))
+        }
+        return Glance(ns, rs, hw, rp)
     }
 }
 
@@ -118,7 +122,7 @@ fun WheelSide(
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val sh = LocalConfiguration.current.screenHeightDp.dp
     val ink = if (dark) Color(0xFFF1E3D3) else Color(0xFF3B2A20)
-    val card = if (dark) Color(0xFF2B2420) else Color(0xFFFFFBFE)
+    val card = if (dark) Color(0xFF2B2420) else Color(0xFFFFF8E7)
     val muted = if (dark) Color(0xFFB9ADA4) else Color(0xFF7A6E66)
     val head = if (dark) Color(0xFFFFB08A) else Color(0xFFA2531C)
     Box(Modifier.fillMaxSize()) {
@@ -127,8 +131,7 @@ fun WheelSide(
             ?: WheelSideLogic.CardSpot(-9999f, 0f, 0f, 0f)
         val show = spot.w > 0f
         val mod = Modifier.offset(spot.x.dp, spot.y.dp).width(spot.w.dp).heightIn(max = spot.maxH.dp)
-            .shadow(6.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-            .background(card).padding(horizontal = 8.dp, vertical = 6.dp)
+            .pxShadow(ink).background(card).border(3.dp, ink).padding(horizontal = 8.dp, vertical = 6.dp)
         val narrow = spot.w < 140f
         val wide = spot.w >= 300f
         if (!show) Unit
@@ -142,7 +145,7 @@ fun WheelSide(
                         modifier = Modifier.fillMaxWidth().clickable { onGlance(tab) }.padding(vertical = 2.dp))
                 }
             }
-            val parts = listOf(Triple("📝 便利貼", glance.notes, MemoTabs.NOTE), Triple("⏰ 提醒", glance.reminders, MemoTabs.REMIND), Triple("📚 作業", glance.homework, MemoTabs.HOMEWORK))
+            val parts = listOf(Triple("📝 便利貼", glance.notes, MemoTabs.NOTE), Triple("⏰ 提醒", glance.reminders, MemoTabs.REMIND), Triple("📚 作業", glance.homework, MemoTabs.HOMEWORK), Triple("📑 報告", glance.reports, MemoTabs.REPORT))
                 .filter { it.second.isNotEmpty() }
             if (wide) Row(mod, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 parts.forEach { (t, l, tab) -> Section(t, l, tab, Modifier.weight(1f)) }
@@ -157,8 +160,8 @@ fun WheelSide(
             val on = hover == WheelSideLogic.EDIT
             val size = if (on) 40.dp else 32.dp
             Box(
-                Modifier.offset(cx + ex.dp - size / 2, cy + ey.dp - size / 2).size(size).clip(CircleShape)
-                    .background(if (on) Orange else card).border(3.dp, Orange, CircleShape).clickable(onClick = onEdit),
+                Modifier.offset(cx + ex.dp - size / 2, cy + ey.dp - size / 2).size(size).pxShadow(ink, 3.dp)
+                    .background(if (on) Orange else card).border(3.dp, ink).clickable(onClick = onEdit),
                 contentAlignment = Alignment.Center,
             ) { Text("✏️", fontSize = if (on) 17.sp else 14.sp) }
         }
@@ -182,8 +185,7 @@ private fun TimetablePeek(mod: Modifier, today: Int, nowMin: Int, ink: Color, mu
             else -> slots.forEach { s ->
                 val hi = s.period == now?.period
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 1.dp).clip(RoundedCornerShape(5.dp))
-                        .then(if (hi) Modifier.background(Orange.copy(alpha = 0.22f)).border(1.5.dp, Orange, RoundedCornerShape(5.dp)) else Modifier)
+                    Modifier.fillMaxWidth().padding(vertical = 1.dp).then(if (hi) Modifier.background(Orange.copy(alpha = 0.22f)).border(2.dp, Orange) else Modifier)
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -193,7 +195,7 @@ private fun TimetablePeek(mod: Modifier, today: Int, nowMin: Int, ink: Color, mu
                 }
             }
         }
-        val due = HomeworkLogic.dueOn(PetData.homework, LocalDate.now())
+        val due = HomeworkLogic.dueOn(PetData.dueThings(), LocalDate.now())
         if (due.isNotEmpty()) Text("📚 要交：" + due.joinToString("、") { it.label() }, fontSize = 11.sp, color = head, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
     }
 }
@@ -201,7 +203,8 @@ private fun TimetablePeek(mod: Modifier, today: Int, nowMin: Int, ink: Color, mu
 /** 記事的分頁 */
 object MemoTabs {
     const val HOMEWORK = 0
-    const val REMIND = 1
-    const val NOTE = 2
-    const val COUNTDOWN = 3
+    const val REPORT = 1
+    const val REMIND = 2
+    const val NOTE = 3
+    const val COUNTDOWN = 4
 }

@@ -120,6 +120,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             routineTick()
             classTick()
             homeworkTick()
+            reportTick()
             main.postDelayed(this, 60_000)
         }
     }
@@ -197,7 +198,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         runnerView?.let { runCatching { wm.removeView(it) } }; runnerView = null
         idleView?.let { runCatching { wm.removeView(it) } }; idleBtn?.let { runCatching { wm.removeView(it) } }
         tone?.release(); tone = null
-        closeSleep(false); closeWheel(); closePanel(); hideZone(); hideSwing(); hideHandle(); removeCard()
+        closeSleep(false); closeWheel(); closePanel(); hideZone(); hideSwing(); hideHandle(); removeCard(); hideTorchBtn()
         if (Torch.on.value) Torch.set(this, false)
         pets.forEach { it.remove() }
         pets.clear()
@@ -324,6 +325,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         if (cfg.hwMorn && now in cfg.hwMornAt until cfg.hwMornAt + 30) HomeworkLogic.morningLine(PetData.homework, today)?.let {
             if (PetData.once(this, "hwMorn")) announce(it)
         }
+    }
+
+    /** 報告：交之前 3 天、1 天、當天早上（作業的「早上幾點」）提醒剩幾天、做到哪一步 */
+    private fun reportTick() {
+        PetData.pruneReports(this)
+        if (!cfg.reportRemind || quietNow() || PetData.reports.isEmpty()) return
+        val now = nowMin()
+        if (now !in cfg.hwMornAt until cfg.hwMornAt + 30) return
+        val lines = ReportLogic.morningLines(PetData.reports.toList(), LocalDate.now()).ifEmpty { return }
+        if (PetData.once(this, "report")) announce(lines.joinToString("\n"))
     }
 
     // ---- 螢幕範圍 ----
@@ -872,13 +883,17 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
             setTextColor(if (dark()) 0xFFEDE6E1.toInt() else 0xFF222222.toInt())
             maxWidth = (240 * density).toInt()
             val pad = (12 * density).toInt(); setPadding(pad, pad * 2 / 3, pad, pad * 2 / 3)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (dark()) 0xFF2B2622.toInt() else Color.WHITE)
-                setStroke((2 * density).toInt(), 0xFFD9622B.toInt())
-                val r = 14 * density; val k = 4 * density
-                cornerRadii = if (right) floatArrayOf(r, r, k, k, r, r, r, r) else floatArrayOf(k, k, r, r, r, r, r, r)
-            }
-            elevation = 6 * density
+            // 像素風：米白底、深咖啡粗框、右下方塊陰影
+            val ink = if (dark()) 0xFFF1E3D3.toInt() else 0xFF3B2A20.toInt()
+            val sh = (4 * density).toInt()
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.ColorDrawable(ink),
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (dark()) 0xFF2B2420.toInt() else 0xFFFFF8E7.toInt())
+                    setStroke((3 * density).toInt(), ink)
+                },
+            )).apply { setLayerInset(0, sh, sh, 0, 0); setLayerInset(1, 0, 0, sh, sh) }
+            setPadding(paddingLeft, paddingTop, paddingRight + sh, paddingBottom + sh)
             setOnClickListener { removeCard() }
         }
         val gap = (if (cfg.handleOn) handleShow else 0f) + 8 * density
@@ -954,7 +969,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val cards = if (!cfg.swingCards || !pet.brain.onSwing) emptyList() else {
             val midnight = now.toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
             val rs = PetData.reminders.mapNotNull { r -> (DateMath.nextFire(r, nowMs) ?: r.at).let { t -> t to r.text } }
-            SwingCards.build(nextClass(), rs, nowMs, midnight, nm, HomeworkLogic.dueOn(PetData.homework, now.toLocalDate()).map { it.label() })
+            SwingCards.build(nextClass(), rs, nowMs, midnight, nm, HomeworkLogic.dueOn(PetData.dueThings(), now.toLocalDate()).map { it.label() })
         }
         if (cards != v.cards) {
             v.cards = cards
@@ -1050,8 +1065,8 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val i = if (wheelEdit.value && WheelSideLogic.onEdit(fx, fy, ti, wheelItems.size, wheelFanLeft)) WheelSideLogic.EDIT
             else wheelHit(fx, fy, wheelItems.size, wheelFanLeft, cfg.wheelHit)
         if (ti >= 0) {
-            if (i == ti || i == WheelSideLogic.EDIT) { main.removeCallbacks(endPeek); wheelPeek.value = true; wheelEdit.value = true }
-            else if (wheelPeek.value && (wheelHover.value == ti || wheelHover.value == WheelSideLogic.EDIT)) {
+            if (i == ti || i == WheelSideLogic.EDIT) { main.removeCallbacks(endPeek); wheelPeek.value = cfg.ttPeek; wheelEdit.value = cfg.ttEditBtn }
+            else if ((wheelPeek.value || wheelEdit.value) && (wheelHover.value == ti || wheelHover.value == WheelSideLogic.EDIT)) {
                 // 離開課表：預覽再留幾秒
                 main.removeCallbacks(endPeek); main.postDelayed(endPeek, cfg.ttPeekSec.coerceIn(1, 5) * 1000L)
             }
@@ -1087,7 +1102,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val nowMs = System.currentTimeMillis()
         val midnight = now.toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val rs = PetData.reminders.map { r -> (DateMath.nextFire(r, nowMs) ?: r.at) to r.text }
-        return WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, rs, PetData.homework, now.toLocalDate(), nowMs, midnight)
+        return WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, rs, PetData.homework, now.toLocalDate(), nowMs, midnight, PetData.reports)
     }
 
     /** pet = null：從側邊把手打開（寵物收起來時） */
@@ -1121,7 +1136,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         wheelCx = pcx * density; wheelCy = pcy * density
         wheelHover.value = -1
         wheelPeek.value = false
-        wheelEdit.value = !live          // 點選模式：✏️ 一直在
+        wheelEdit.value = !live && cfg.ttEditBtn   // 點選模式：✏️ 一直在（設定可關）
         val glance = glanceNow()
         val dk = dark()
         val v = owner.composeView(this) {
@@ -1638,8 +1653,87 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         }
         if (on && cfg.torchRemind && System.currentTimeMillis() - torchAsked > 5 * 60_000L) {
             torchAsked = System.currentTimeMillis()
-            pets.firstOrNull()?.say("還要照嗎？點我就關掉喔 🔦", 6f)
+            pets.firstOrNull()?.say("還要照嗎？點我或旁邊的「關燈」就關掉喔 🔦", 6f)
         }
+        updateTorchBtn()
+    }
+
+    // ---- 手電筒的「關燈」按鈕（寵物旁邊；收起來時在把手旁邊；可以拖） ----
+    private var torchBtn: TorchOffView? = null
+    private var torchBtnLp: WindowManager.LayoutParams? = null
+    /** 被拖過就停在拖到的地方，不再跟著寵物 */
+    private var torchBtnMoved = false
+
+    private fun updateTorchBtn() {
+        if (!Torch.on.value || !running.value) { hideTorchBtn(); return }
+        val v = torchBtn ?: TorchOffView(this, density).also { b -> b.setOnTouchListener { _, e -> torchBtnTouch(b, e); true } }
+        v.dark = dark()
+        val lp = torchBtnLp ?: overlayParams(touchable = true).apply { width = v.wPx; height = v.hPx }
+        val ox = lp.x; val oy = lp.y
+        if (!torchBtnMoved) placeTorchBtn(lp)
+        if (torchBtn == null) { wm.addView(v, lp); torchBtn = v; torchBtnLp = lp }
+        else if (lp.x != ox || lp.y != oy) safeUpdate(v, lp)
+    }
+
+    /** 放在拿手電筒那隻的旁邊（右邊放不下就放左邊）；沒有寵物就放在把手旁邊 */
+    private fun placeTorchBtn(lp: WindowManager.LayoutParams) {
+        val (sw, floor) = screenSize()
+        val w = lp.width.toFloat(); val h = lp.height.toFloat(); val gap = 8 * density
+        val pet = torchHolder
+        val (x, y) = when {
+            pet != null -> {
+                val b = pet.brain
+                val right = b.x + b.w + gap
+                Pair(if (right + w <= sw) right else b.x - gap - w, b.y + b.h / 2 - h / 2)
+            }
+            cfg.handleOn -> {
+                val (_, hy) = handleCenter()
+                Pair(if (cfg.handleRight) sw - handleShow - gap - w else handleShow + gap, hy - h / 2)
+            }
+            else -> Pair(sw - w - gap, floor / 2 - h / 2)
+        }
+        lp.x = x.coerceIn(0f, (sw - w).coerceAtLeast(0f)).toInt()
+        lp.y = y.coerceIn(0f, (floor - h).coerceAtLeast(0f)).toInt()
+    }
+
+    private fun hideTorchBtn() {
+        torchBtn?.let { runCatching { wm.removeView(it) } }
+        torchBtn = null; torchBtnLp = null; torchBtnMoved = false
+    }
+
+    private var tbDownX = 0f; private var tbDownY = 0f; private var tbX0 = 0; private var tbY0 = 0
+    private var tbDrag = false
+
+    /** 點一下關燈；拖著走就換位置 */
+    private fun torchBtnTouch(v: TorchOffView, e: MotionEvent) {
+        val lp = torchBtnLp ?: return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { tbDownX = e.rawX; tbDownY = e.rawY; tbX0 = lp.x; tbY0 = lp.y; tbDrag = false; v.down = true }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - tbDownX; val dy = e.rawY - tbDownY
+                if (!tbDrag && abs(dx) + abs(dy) > ViewConfiguration.get(this).scaledTouchSlop) { tbDrag = true; v.down = false }
+                if (tbDrag) {
+                    val (sw, floor) = screenSize()
+                    lp.x = (tbX0 + dx).toInt().coerceIn(0, (sw - lp.width).toInt().coerceAtLeast(0))
+                    lp.y = (tbY0 + dy).toInt().coerceIn(0, (floor - lp.height).toInt().coerceAtLeast(0))
+                    torchBtnMoved = true
+                    safeUpdate(v, lp)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                v.down = false
+                if (!tbDrag) { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); torchOffByButton() }
+            }
+            MotionEvent.ACTION_CANCEL -> v.down = false
+        }
+    }
+
+    private fun torchOffByButton() {
+        val pet = torchHolder
+        setTorch(false)
+        if (Torch.on.value) return
+        if (pet != null && !cfg.stashed) pet.say("關燈囉") else showCard("🔦 關燈囉", 2f)
+        updateTorchBtn()
     }
 
     // ---- 通知 ----
