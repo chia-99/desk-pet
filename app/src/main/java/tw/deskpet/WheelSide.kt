@@ -49,12 +49,16 @@ object WheelSideLogic {
      * 卡片放哪裡才不會蓋到輪盤按鈕：輪盤另一側的空間夠（≥ 104dp）就放旁邊、跟輪盤中心對齊；
      * 不夠就放到輪盤上面或下面比較大的那塊。
      */
-    fun cardSpot(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float): CardSpot? {
+    fun cardSpot(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float, wide: Boolean = false): CardSpot? {
         val r = wheelRadius(n).value
         val halfW = 31f + 6f; val halfH = 26f + 6f            // 按鈕一半大小＋一點空隙
         val margin = 10f; val top = 36f
         val side = if (fanLeft) cx - r - halfW - margin * 2 else sw - (cx + r + halfW) - margin * 2
-        if (side >= 104f) {
+        val above0 = cy - r - halfH - top - margin
+        val below0 = sh - (cy + r + halfH) - margin * 2
+        // 整週課表要寬：上面或下面放得下（≥ 120dp 高，可以捲）就優先放上下
+        val roomyUpDown = wide && maxOf(above0, below0) >= 120f
+        if (side >= 104f && !roomyUpDown) {
             val w = minOf(side, 170f)
             val maxH = minOf(320f, sh - top - margin)
             val y = (cy - 120f).coerceIn(top, maxOf(top, sh - maxH - margin))
@@ -134,7 +138,7 @@ fun WheelSide(
     val head = if (dark) Color(0xFFFFB08A) else Color(0xFFA2531C)
     Box(Modifier.fillMaxSize()) {
         // 卡片放在輪盤的另一邊，不能蓋到按鈕：旁邊夠寬就放旁邊，不然放輪盤上面或下面
-        val spot = WheelSideLogic.cardSpot(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value)
+        val spot = WheelSideLogic.cardSpot(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value, wide = peek)
             ?: WheelSideLogic.CardSpot(-9999f, 0f, 0f, 0f)
         val show = spot.w > 0f
         val mod = Modifier.offset(spot.x.dp, spot.y.dp).width(spot.w.dp).heightIn(max = spot.maxH.dp)

@@ -742,11 +742,10 @@ class LogicTest {
     @Test fun wheelCardNeverCoversButtons() {
         // 一般手機、輪盤在中間：一定有地方放
         assertTrue(WheelSideLogic.cardSpot(354f, 400f, 8, true, 393f, 852f) != null)
-        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
+        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) for (wide in listOf(false, true)) {
             val r = wheelRadius(n).value
-            val cx = if (fanLeft) sw - 40f else 40f
-            for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
-                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh) ?: continue
+            for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
+                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh, wide) ?: continue
                 assertTrue("在畫面內 $sw $sh $n $c", c.x >= 0f && c.x + c.w <= sw && c.y >= 0f && c.w >= 72f && c.maxH >= 70f)
                 for (k in 0 until n) {
                     val (bx, by) = wheelSlot(k, n, fanLeft)
@@ -756,6 +755,14 @@ class LogicTest {
                 }
             }
         }
+    }
+
+    @Test fun weekPeekPrefersFullWidth() {
+        // 寵物在畫面中間：旁邊有地方放窄卡，但整週課表要放上下的全寬卡
+        val narrow = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f)!!
+        val wide = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f, wide = true)!!
+        assertTrue(narrow.w <= 170f)
+        assertTrue("整週要寬 $wide", wide.w >= 260f)
     }
 
     @Test fun reportProgressAndReminders() {
