@@ -85,8 +85,13 @@ fun PxFrame(
 
 /** 卡片 */
 @Composable
-fun PxCard(modifier: Modifier = Modifier, color: Color? = null, accent: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
-    PxFrame(modifier, face = color ?: pxFace, ink = if (accent) Orange else pxInk) { Column(content = content) }
+fun PxCard(modifier: Modifier = Modifier, color: Color? = null, accent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val ink = pxInk
+    // 預設字色跟著深淺色走（不然深色模式的字會是黑的）
+    PxFrame(modifier, face = color ?: pxFace, ink = if (accent) Orange else ink) {
+        CompositionLocalProvider(LocalContentColor provides ink) { Column(content = content) }
+    }
+}
 
 /** 按鈕：primary 橘底白字；否則米白底。按下去陷進去 */
 @Composable

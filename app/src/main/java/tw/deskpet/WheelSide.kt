@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
 import java.time.LocalDate
 import kotlin.math.cos
 import kotlin.math.sin
@@ -88,6 +89,12 @@ object WheelSideLogic {
      * 便利貼：釘選的那張＋最新 1 張；提醒：今天接下來 2 個；作業：還沒交的最近 3 個。
      * @param reminders (下一次觸發 ms, 文字)
      */
+    /** 整週預覽要顯示幾節：到有課的最後一節為止（至少 4 節，最多 periods 節） */
+    fun weekRows(courses: Map<String, Course>, days: Int, periods: Int): Int {
+        val last = courses.keys.mapNotNull { k -> k.split("-").let { (d, p) -> if (d.toInt() <= days) p.toInt() else null } }.maxOrNull() ?: 0
+        return last.coerceIn(minOf(4, periods), periods.coerceAtLeast(1))
+    }
+
     fun glance(
         notes: List<Note>, pinned: Long, reminders: List<Pair<Long, String>>, homework: List<Homework>,
         today: LocalDate, nowMs: Long, midnightMs: Long, reports: List<Report> = emptyList(),
@@ -135,7 +142,7 @@ fun WheelSide(
         val narrow = spot.w < 140f
         val wide = spot.w >= 300f
         if (!show) Unit
-        else if (peek) TimetablePeek(mod, today, nowMin, ink, muted, head, narrow)
+        else if (peek) TimetablePeek(mod, today, nowMin, ink, muted, head, narrow, week = spot.w >= 260f)
         else if (glance != null && !glance.isEmpty) {
             @Composable fun Section(title: String, lines: List<GlanceLine>, tab: Int, m: Modifier = Modifier) = Column(m) {
                 Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = head, modifier = Modifier.padding(top = 3.dp))
@@ -170,13 +177,15 @@ fun WheelSide(
 
 /** 課表預覽：今天每一節，現在（或下一節）框起來，加上今天要交的作業 */
 @Composable
-private fun TimetablePeek(mod: Modifier, today: Int, nowMin: Int, ink: Color, muted: Color, head: Color, narrow: Boolean) {
+private fun TimetablePeek(mod: Modifier, today: Int, nowMin: Int, ink: Color, muted: Color, head: Color, narrow: Boolean, week: Boolean = false) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val cfg = PetConfig.load(PetConfig.prefs(ctx))
     val times = cfg.periodTimes()
     val off = PetData.classOffToday()
     val slots = Timetable.todaySlots(PetData.courses, times, today)
     val now = Timetable.current(slots, nowMin)
+    // 放得下（輪盤上面或下面的全寬卡）就顯示整週，側邊窄卡才只顯示今天
+    if (week && PetData.courses.isNotEmpty()) { WeekPeek(mod, cfg, today, if (off) null else now?.period, ink, muted, head); return }
     Column(mod.verticalScroll(rememberScrollState())) {
         Text("📅 今天（${Timetable.DAY_NAMES.getOrElse(today - 1) { "" }}）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
         when {
@@ -207,4 +216,57 @@ object MemoTabs {
     const val REMIND = 2
     const val NOTE = 3
     const val COUNTDOWN = 4
+}
+
+/** 整週的小課表：今天那欄橘框、現在這節粗框、有東西要交的格子打紅點 */
+@Composable
+private fun WeekPeek(mod: Modifier, cfg: PetConfig, today: Int, nowPeriod: Int?, ink: Color, muted: Color, head: Color) {
+    val days = cfg.ttDays.coerceIn(1, 7)
+    val times = cfg.periodTimes()
+    val rows = WheelSideLogic.weekRows(PetData.courses, days, cfg.ttPeriods)
+    val dots = HomeworkLogic.dotKeys(PetData.courses, PetData.dueThings())
+    val line = muted.copy(alpha = 0.4f)
+    Column(mod.verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("📅 本週課表", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(if (PetData.classOffToday()) "　今天不上課" else "　今天週${Timetable.DAY_NAMES.getOrElse(today - 1) { "" }}" + (nowPeriod?.let { "・第 $it 節框起來" } ?: ""),
+                fontSize = 11.sp, color = muted, maxLines = 1)
+        }
+        Row(Modifier.padding(top = 3.dp)) {
+            Spacer(Modifier.width(30.dp))
+            for (d in 1..days) {
+                val t = d == today
+                Text("週${Timetable.DAY_NAMES[d - 1]}", Modifier.weight(1f).padding(horizontal = 1.dp).background(if (t) Orange else Color.Transparent),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (t) Color.White else ink, textAlign = TextAlign.Center)
+            }
+        }
+        for (p in 1..rows) {
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$p", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ink, lineHeight = 11.sp)
+                    times.getOrNull(p - 1)?.let { Text(Timetable.hhmm(it), fontSize = 8.sp, color = muted, lineHeight = 9.sp) }
+                }
+                for (d in 1..days) {
+                    val k = Timetable.key(d, p)
+                    val c = PetData.courses[k]
+                    val t = d == today
+                    val now = t && p == nowPeriod
+                    Box(
+                        Modifier.weight(1f).height(22.dp).padding(horizontal = 1.dp)
+                            .background(if (c != null) Color(Timetable.COLORS[c.color.coerceIn(0, Timetable.COLORS.size - 1)]) else Color.Transparent)
+                            .border(if (now) 3.dp else if (t) 2.dp else 1.dp, if (now) ink else if (t) Orange else line),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (c != null) Text(c.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Clip, color = Color(0xFF3B2A20),
+                            fontWeight = if (now) FontWeight.Bold else FontWeight.Normal)
+                        if (k in dots) Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(5.dp).background(Color(0xFFE53935)))
+                    }
+                }
+            }
+        }
+        val due = HomeworkLogic.dueOn(PetData.homework.toList(), LocalDate.now()).map { "📚 " + it.label() } +
+            ReportLogic.sorted(PetData.reports.filter { !it.complete && ReportLogic.daysLeft(it, LocalDate.now()) <= 3 }, LocalDate.now())
+                .map { "📑 ${it.label()} ${ReportLogic.dueText(it, LocalDate.now())}" }
+        if (due.isNotEmpty()) Text("要交：" + due.joinToString("　"), fontSize = 11.sp, color = head, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+    }
 }

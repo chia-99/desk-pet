@@ -825,4 +825,12 @@ class LogicTest {
         assertEquals(5, listOf(MemoTabs.HOMEWORK, MemoTabs.REPORT, MemoTabs.REMIND, MemoTabs.NOTE, MemoTabs.COUNTDOWN).distinct().size)
         assertEquals(1, MemoTabs.REPORT)
     }
+
+    @Test fun weekPeekRows() {
+        val c = mapOf("1-1" to Course("國文"), "3-6" to Course("美術"), "6-8" to Course("社團"))
+        assertEquals(6, WheelSideLogic.weekRows(c, 5, 8))
+        assertEquals(8, WheelSideLogic.weekRows(c, 6, 8))
+        assertEquals(4, WheelSideLogic.weekRows(mapOf("1-1" to Course("國文")), 5, 8))
+        assertEquals(4, WheelSideLogic.weekRows(emptyMap(), 5, 8))
+    }
 }

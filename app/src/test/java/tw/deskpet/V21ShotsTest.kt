@@ -119,18 +119,23 @@ class V21ShotsTest {
         val pw = PetPainter.boxSize(cfg, d).first / d
         val cx = 393f - cfg.zoneSize * 0.5f - pw * 0.25f; val cy = 360f
         val today = LocalDate.now()
+        val peek = mutableStateOf(false); val dk = mutableStateOf(false)
         val glance = WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, emptyList(), PetData.homework, today, 0L, 1L, PetData.reports)
         rule.setContent {
-            PetTheme(false) {
+            PetTheme(dk.value) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFFAFAFA))) {
                     Box(Modifier.size(393.dp, 48.dp).background(Color(0xFF4F7CC2)))
-                    Wheel(items, cx.dp, cy.dp, {}, {}, fanLeft = true, hover = -1)
-                    WheelSide(items, cx.dp, cy.dp, true, -1, false, glance, false, true, 3, 9 * 60 + 20, {}, {})
+                    Wheel(items, cx.dp, cy.dp, {}, {}, fanLeft = true, hover = if (peek.value) items.indexOf(MenuItem.TIMETABLE) else -1, dark = dk.value)
+                    WheelSide(items, cx.dp, cy.dp, true, -1, dk.value, glance, peek.value, true, 3, 9 * 60 + 20, {}, {})
                     AndroidView({ HandleView(it, d).apply { alpha = cfg.handleOpacity() } }, Modifier.offset((393 - show).dp, (cy - r).dp).size(show.dp, (2 * r).dp))
                 }
             }
         }
         save(grab(), "v21_wheel_glance")
+        rule.runOnUiThread { peek.value = true }
+        save(grab(), "v21_wheel_week")
+        rule.runOnUiThread { dk.value = true }
+        save(grab(), "v21_wheel_week_dark")
     }
 
     @Test fun pixelPanels() {

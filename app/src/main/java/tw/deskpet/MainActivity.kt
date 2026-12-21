@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
             val openA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
             PetTheme(dark) {
-                Surface(Modifier.fillMaxSize().pxDots(dark), color = Color.Transparent) {
+                Surface(Modifier.fillMaxSize().pxDots(dark), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                     if (!cfg.onboarded) Onboarding(
                         cfg, Perms(notifyOk.value, canDraw.value, batteryOk.value, a11yOn.value, exactOk.value),
                         askNotify = { if (Build.VERSION.SDK_INT >= 33) notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS) },
@@ -163,10 +163,10 @@ fun SettingsApp(
     val pageScroll = remember(page) { ScrollState(0) }
     val helpScroll = remember(help, helpTab) { ScrollState(0) }
     BackHandler(page != null || help) { if (help) help = false else page = null }
-    Scaffold(Modifier.pxDots(MaterialTheme.colorScheme.surface.luminance() < 0.5f), containerColor = Color.Transparent, topBar = {
+    Scaffold(Modifier.pxDots(MaterialTheme.colorScheme.surface.luminance() < 0.5f), containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, topBar = {
         TopAppBar(
             modifier = Modifier.pxBar(),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = pxFace),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = pxFace, titleContentColor = pxInk, navigationIconContentColor = pxInk, actionIconContentColor = pxInk),
             title = { Text(if (help) "📖 使用說明書" else page?.let { "${it.icon} ${it.title}" } ?: "桌寵", fontWeight = FontWeight.Bold) },
             navigationIcon = {
                 if (help) PxTextButton(onClick = { help = false }) { Text("‹ 返回", fontSize = 16.sp) }
