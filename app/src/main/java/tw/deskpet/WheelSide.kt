@@ -31,8 +31,11 @@ import kotlin.math.sin
 
 /** 輪盤旁邊的重點卡：每一行文字，late = 過期（紅色） */
 data class GlanceLine(val text: String, val late: Boolean = false)
-data class Glance(val notes: List<GlanceLine>, val reminders: List<GlanceLine>, val homework: List<GlanceLine>, val reports: List<GlanceLine> = emptyList()) {
-    val isEmpty get() = notes.isEmpty() && reminders.isEmpty() && homework.isEmpty() && reports.isEmpty()
+data class Glance(
+    val notes: List<GlanceLine>, val reminders: List<GlanceLine>, val homework: List<GlanceLine>,
+    val reports: List<GlanceLine> = emptyList(), val countdowns: List<GlanceLine> = emptyList(),
+) {
+    val isEmpty get() = notes.isEmpty() && reminders.isEmpty() && homework.isEmpty() && reports.isEmpty() && countdowns.isEmpty()
 }
 
 /** 輪盤旁邊顯示什麼（不依賴 Android，方便測試） */
@@ -42,77 +45,53 @@ object WheelSideLogic {
     /** 手指指著 ✏️ 時的 hover 值（不是任何一顆按鈕） */
     const val EDIT = -2
     const val EDIT_HIT = 28f
+    /** 倒數日幾天內會出現在重點卡 */
+    const val COUNTDOWN_DAYS = 30L
 
     /** 卡片的位置和大小（dp）：x, y 左上角，w 寬，maxH 最高 */
     data class CardSpot(val x: Float, val y: Float, val w: Float, val maxH: Float)
 
+    /** 輪盤旁邊兩張卡：week = 看課表時的整週課表；glance = 重點卡（null = 看課表時接在課表下面） */
+    data class PeekLayout(val week: CardSpot?, val glance: CardSpot?)
+
     /**
-     * 卡片放哪裡才不會蓋到輪盤按鈕：輪盤另一側的空間夠（≥ 104dp）就放旁邊、跟輪盤中心對齊；
-     * 不夠就放到輪盤上面或下面比較大的那塊。
+     * 打開輪盤時就一次決定好兩張卡的位置，看課表時重點卡不用移動：
+     * 整週課表放輪盤上下比較大的那邊（全寬）；重點卡放輪盤另一側（側邊 ≥ 72dp），
+     * 高度只用課表沒佔到的那一段，所以兩張不會疊到。側邊太窄才放到上下另一邊。
      */
-    fun cardSpot(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float, wide: Boolean = false): CardSpot? {
+    fun sideLayout(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float): PeekLayout {
         val r = wheelRadius(n).value
         val halfW = 31f + 6f; val halfH = 26f + 6f            // 按鈕一半大小＋一點空隙
         val margin = 10f; val top = 36f
         val side = if (fanLeft) cx - r - halfW - margin * 2 else sw - (cx + r + halfW) - margin * 2
-        val above0 = cy - r - halfH - top - margin
-        val below0 = sh - (cy + r + halfH) - margin * 2
-        // 整週課表要寬：上面或下面放得下（≥ 120dp 高，可以捲）就優先放上下
-        val roomyUpDown = wide && maxOf(above0, below0) >= 120f
-        if (side >= 104f && !roomyUpDown) {
-            val w = minOf(side, 170f)
-            val maxH = minOf(320f, sh - top - margin)
-            val y = (cy - 120f).coerceIn(top, maxOf(top, sh - maxH - margin))
-            return CardSpot(if (fanLeft) margin else sw - w - margin, y, w, maxH)
-        }
         val above = cy - r - halfH - top - margin
         val below = sh - (cy + r + halfH) - margin * 2
-        val w = minOf(560f, sw - margin * 2)              // 上下：整排寬，三類並排
-        val x = if (fanLeft) margin else sw - w - margin
-        if (maxOf(above, below) < 70f) {
-            // 上下都塞不下：旁邊還有一點空間就窄窄地放旁邊，不然就不顯示（不能蓋到按鈕）
-            if (side < 72f) return null
-            val maxH = minOf(320f, sh - top - margin)
-            return CardSpot(if (fanLeft) margin else sw - side - margin, (cy - 120f).coerceIn(top, maxOf(top, sh - maxH - margin)), side, maxH)
-        }
-        return if (below >= above) CardSpot(x, cy + r + halfH + margin, w, below)
-        else CardSpot(x, top + maxOf(0f, above - 260f), w, minOf(above, 260f))
-    }
-
-    /** 看課表時兩張卡：week = 課表（整週要寬）；glance = 重點卡（null = 接在課表下面） */
-    data class PeekLayout(val week: CardSpot?, val glance: CardSpot?)
-
-    /**
-     * 看課表時的擺法：整週課表放輪盤上下比較大的那邊（全寬），重點卡放另一邊；
-     * 另一邊放不下就放輪盤旁邊（不能跟課表疊到），再不行就接在課表下面。
-     * 上下都太擠時退回一般的卡片位置（窄卡只顯示今天）。
-     */
-    fun peekSpots(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float): PeekLayout {
-        val r = wheelRadius(n).value
-        val halfW = 31f + 6f; val halfH = 26f + 6f
-        val margin = 10f; val top = 36f
-        val side = if (fanLeft) cx - r - halfW - margin * 2 else sw - (cx + r + halfW) - margin * 2
-        val above = cy - r - halfH - top - margin
-        val below = sh - (cy + r + halfH) - margin * 2
-        if (maxOf(above, below) < 120f) return PeekLayout(cardSpot(cx, cy, n, fanLeft, sw, sh), null)
         val w = minOf(560f, sw - margin * 2)
         val x = if (fanLeft) margin else sw - w - margin
         val belowSpot = CardSpot(x, cy + r + halfH + margin, w, below)
-        val aboveH = minOf(above, 320f)
-        val aboveSpot = CardSpot(x, top + maxOf(0f, above - aboveH), w, aboveH)
+        fun aboveSpot(h: Float) = CardSpot(x, top + maxOf(0f, above - h), w, h)
         val weekBelow = below >= above
-        val week = if (weekBelow) belowSpot else aboveSpot
-        val other = if (weekBelow) above else below
-        if (other >= 70f) return PeekLayout(week, if (weekBelow) aboveSpot.copy(y = top + maxOf(0f, above - minOf(above, 260f)), maxH = minOf(above, 260f)) else belowSpot)
-        if (side >= 104f) {
-            val sw2 = minOf(side, 170f)
-            val sx = if (fanLeft) margin else sw - sw2 - margin
-            val y0 = if (weekBelow) maxOf(top, cy - 120f) else maxOf(week.y + week.maxH + margin, cy - 120f)
-            val limit = if (weekBelow) week.y - margin else sh - margin
-            val h = minOf(320f, limit - y0)
-            if (h >= 70f) return PeekLayout(week, CardSpot(sx, y0, sw2, h))
+        val week = when {
+            maxOf(above, below) < 120f -> null
+            weekBelow -> belowSpot
+            else -> aboveSpot(minOf(above, 320f))
         }
-        return PeekLayout(week, null)
+        if (side >= 72f) {
+            val gw = minOf(side, 170f)
+            val bandTop = if (week != null && !weekBelow) week.y + week.maxH + margin else top
+            val bandBot = if (week != null && weekBelow) week.y - margin else sh - margin
+            // 側欄可以高一點（五類都放得下），往上挪讓整張都在課表上面那段
+            val h = minOf(440f, bandBot - bandTop)
+            if (h >= 70f) {
+                val y = (cy - 160f).coerceIn(bandTop, maxOf(bandTop, bandBot - h))
+                return PeekLayout(week, CardSpot(if (fanLeft) margin else sw - gw - margin, y, gw, h))
+            }
+        }
+        // 側邊放不下：重點卡放上下的另一邊；也放不下就看課表時接在課表下面
+        val other = if (week == null) maxOf(above, below) else if (weekBelow) above else below
+        val otherBelow = if (week == null) below >= above else !weekBelow
+        if (other < 70f) return PeekLayout(week, null)
+        return PeekLayout(week, if (otherBelow) belowSpot else aboveSpot(minOf(above, 260f)))
     }
 
     fun editSpot(index: Int, n: Int, fanLeft: Boolean): Pair<Float, Float> {
@@ -139,6 +118,7 @@ object WheelSideLogic {
     fun glance(
         notes: List<Note>, pinned: Long, reminders: List<Pair<Long, String>>, homework: List<Homework>,
         today: LocalDate, nowMs: Long, midnightMs: Long, reports: List<Report> = emptyList(),
+        countdowns: List<Countdown> = emptyList(),
     ): Glance {
         val pin = notes.find { it.id == pinned }
         val ns = (listOfNotNull(pin?.let { GlanceLine("📌 ${it.text}") }) +
@@ -153,7 +133,11 @@ object WheelSideLogic {
         val rp = ReportLogic.sorted(reports.filter { !it.complete }, today).take(2).map { r ->
             GlanceLine("${r.label()} ${ReportLogic.dueText(r, today)}", ReportLogic.overdue(r, today))
         }
-        return Glance(ns, rs, hw, rp)
+        // 倒數：30 天內最近的 2 個，「段考 5 天」，當天「段考 🎉今天」
+        val cd = countdowns.map { it to DateMath.daysLeft(it, today) }.filter { it.second in 0..COUNTDOWN_DAYS }
+            .sortedBy { it.second }.take(2)
+            .map { (c, d) -> GlanceLine(if (d == 0L) "${c.name} 🎉今天" else "${c.name} $d 天") }
+        return Glance(ns, rs, hw, rp, cd)
     }
 }
 
@@ -180,6 +164,7 @@ fun WheelSide(
         val parts = if (glance == null || glance.isEmpty) emptyList() else listOf(
             Triple("📝 便利貼", glance.notes, MemoTabs.NOTE), Triple("⏰ 提醒", glance.reminders, MemoTabs.REMIND),
             Triple("📚 作業", glance.homework, MemoTabs.HOMEWORK), Triple("📑 報告", glance.reports, MemoTabs.REPORT),
+            Triple("⏳ 倒數", glance.countdowns, MemoTabs.COUNTDOWN),
         ).filter { it.second.isNotEmpty() }
         @Composable fun Section(title: String, lines: List<GlanceLine>, tab: Int, narrow: Boolean, m: Modifier = Modifier) = Column(m) {
             Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = head, modifier = Modifier.padding(top = 3.dp))
@@ -197,11 +182,12 @@ fun WheelSide(
                 parts.forEach { (t, l, tab) -> Section(t, l, tab, narrow) }
             }
         }
+        // 兩張卡的位置打開時就決定好：看課表時重點卡不動，課表出現在上面或下面
+        val lay = WheelSideLogic.sideLayout(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value)
         if (peek) {
-            // 看課表時重點卡不消失：兩張卡分開放，放不下就接在課表下面
-            val lay = WheelSideLogic.peekSpots(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value)
-            lay.week?.let { spot ->
-                val append = lay.glance == null && parts.isNotEmpty()
+            val spot = lay.week ?: lay.glance
+            if (spot != null) {
+                val append = (lay.week == null || lay.glance == null) && parts.isNotEmpty()
                 TimetablePeek(boxMod(spot), today, nowMin, ink, muted, head, spot.w < 140f, week = spot.w >= 260f) {
                     if (append) {
                         HorizontalDivider(color = ink, thickness = 2.dp, modifier = Modifier.padding(top = 6.dp))
@@ -209,9 +195,9 @@ fun WheelSide(
                     }
                 }
             }
-            if (lay.glance != null && parts.isNotEmpty()) GlanceCard(lay.glance)
+            if (lay.week != null && lay.glance != null && parts.isNotEmpty()) GlanceCard(lay.glance)
         } else if (parts.isNotEmpty()) {
-            WheelSideLogic.cardSpot(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value)?.let { GlanceCard(it) }
+            (lay.glance ?: lay.week)?.let { GlanceCard(it) }
         }
         // 課表按鈕內側的 ✏️
         val ti = items.indexOf(MenuItem.TIMETABLE)

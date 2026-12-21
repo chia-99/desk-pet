@@ -740,29 +740,10 @@ class LogicTest {
     }
 
     @Test fun wheelCardNeverCoversButtons() {
-        // 一般手機、輪盤在中間：一定有地方放
-        assertTrue(WheelSideLogic.cardSpot(354f, 400f, 8, true, 393f, 852f) != null)
-        for (sw in listOf(360f, 393f, 412f, 480f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) for (wide in listOf(false, true)) {
-            val r = wheelRadius(n).value
-            for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
-                val c = WheelSideLogic.cardSpot(cx, cy, n, fanLeft, sw, sh, wide) ?: continue
-                assertTrue("在畫面內 $sw $sh $n $c", c.x >= 0f && c.x + c.w <= sw && c.y >= 0f && c.w >= 72f && c.maxH >= 70f)
-                for (k in 0 until n) {
-                    val (bx, by) = wheelSlot(k, n, fanLeft)
-                    val l = cx + bx - 31f; val t = cy + by - 26f
-                    val overlap = l < c.x + c.w && l + 62f > c.x && t < c.y + c.maxH && t + 52f > c.y
-                    assertTrue("蓋到第 $k 顆：sw=$sw sh=$sh n=$n fanLeft=$fanLeft cy=$cy $c", !overlap)
-                }
-            }
-        }
-    }
-
-    @Test fun weekPeekPrefersFullWidth() {
-        // 寵物在畫面中間：旁邊有地方放窄卡，但整週課表要放上下的全寬卡
-        val narrow = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f)!!
-        val wide = WheelSideLogic.cardSpot(500f, 300f, 6, true, 600f, 852f, wide = true)!!
-        assertTrue(narrow.w <= 170f)
-        assertTrue("整週要寬 $wide", wide.w >= 260f)
+        // 一般手機、輪盤在畫面右邊：重點卡一定放在側邊
+        val lay = WheelSideLogic.sideLayout(354f, 400f, 8, true, 393f, 852f)
+        assertTrue("側邊 $lay", lay.glance != null && lay.glance!!.w <= 170f && lay.glance!!.x < 100f)
+        assertTrue("整週要寬 ${lay.week}", lay.week != null && lay.week!!.w >= 260f)
     }
 
     @Test fun reportDoneAndReminders() {
@@ -834,9 +815,10 @@ class LogicTest {
         for (sw in listOf(360f, 393f, 412f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
             val r = wheelRadius(n).value
             for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
-                val lay = WheelSideLogic.peekSpots(cx, cy, n, fanLeft, sw, sh)
+                val lay = WheelSideLogic.sideLayout(cx, cy, n, fanLeft, sw, sh)
                 val spots = listOfNotNull(lay.week, lay.glance)
                 for (c in spots) {
+                    assertTrue("夠大 $c", c.w >= 72f && c.maxH >= 70f)
                     assertTrue("在畫面內 $c", c.x >= 0f && c.x + c.w <= sw + 0.5f && c.y >= 0f && c.y + c.maxH <= sh + 0.5f)
                     for (k in 0 until n) {
                         val (bx, by) = wheelSlot(k, n, fanLeft)
@@ -848,6 +830,37 @@ class LogicTest {
                 if (w != null && g != null) assertTrue("兩張疊到 $w $g", !(g.x < w.x + w.w && g.x + g.w > w.x && g.y < w.y + w.maxH && g.y + g.maxH > w.y))
             }
         }
+    }
+
+    @Test fun glanceShowsCountdowns() {
+        val today = LocalDate.of(2026, 12, 21)
+        val cs = listOf(
+            Countdown(1, "畢業", today.plusDays(120), false),
+            Countdown(2, "生日", today.plusDays(23), false),
+            Countdown(3, "段考", today.plusDays(5), false),
+            Countdown(4, "聖誕", LocalDate.of(2025, 12, 21), true),   // 每年重複，今天
+            Countdown(5, "過了", today.minusDays(1), false),
+        )
+        val g = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L, emptyList(), cs)
+        assertEquals(listOf("聖誕 🎉今天", "段考 5 天"), g.countdowns.map { it.text })
+        assertTrue(!g.isEmpty)
+        val g30 = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L, emptyList(), listOf(Countdown(1, "x", today.plusDays(30), false), Countdown(2, "y", today.plusDays(31), false)))
+        assertEquals(listOf("x 30 天"), g30.countdowns.map { it.text })
+    }
+
+    @Test fun glanceStaysAtSideWhenRoomy() {
+        // 寵物（把手）在右邊的一般手機：重點卡在左邊側欄，整週課表在上或下，兩張不重疊
+        for (sh in listOf(760f, 852f)) for (cy in listOf(300f, 400f, 500f)) {
+            val lay = WheelSideLogic.sideLayout(340f, cy, 8, true, 393f, sh)
+            val g = lay.glance!!; val w = lay.week!!
+            assertTrue("側邊 $g", g.x == 10f && g.w < 200f)
+            assertTrue(!(g.y < w.y + w.maxH && g.y + g.maxH > w.y))
+        }
+    }
+
+    @Test fun hideOnShotSetting() {
+        assertTrue(PetConfig().hideOnShot)
+        assertEquals(false, PetConfig(hideOnShot = false).toMap()["hideOnShot"])
     }
 
     @Test fun newSettingsRoundTrip() {

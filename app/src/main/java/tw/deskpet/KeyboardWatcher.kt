@@ -7,11 +7,13 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
  * 無障礙服務：只用來知道「鍵盤在哪裡」和「有沒有在打字」，不讀取任何文字內容。
+ * 另外看「音量下」鍵：按截圖組合鍵時先把桌寵藏起來。
  */
 class KeyboardWatcher : AccessibilityService() {
     companion object {
@@ -89,6 +91,13 @@ class KeyboardWatcher : AccessibilityService() {
         keyboardTop = top
         imeWindowId = ime
         fullscreen = appWindow && !statusBar
+    }
+
+    /** 截圖組合鍵（電源＋音量下）：音量下一按下就先把桌寵藏起來；按鍵照常交給系統 */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || event.keyCode == KeyEvent.KEYCODE_POWER)
+            ShotGuard.key(event.action == KeyEvent.ACTION_DOWN)
+        return false
     }
 
     override fun onInterrupt() = Unit
