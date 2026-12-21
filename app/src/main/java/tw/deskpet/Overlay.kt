@@ -72,26 +72,49 @@ class HandleView(ctx: Context, private val density: Float) : View(ctx) {
         set(v) { if (field != v) { field = v; invalidate() } }
     var hot = false
         set(v) { if (field != v) { field = v; invalidate() } }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * density
-        pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
-    }
-    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val paint = Paint()
 
+    /**
+     * 像素風、不填色：階梯狀的半圓外框（深咖啡一圈＋內側米白一圈，淺色深色桌布都看得到），
+     * 中間透明，只有深咖啡的 2×2 小格子；按住時裡面淡淡亮橘色。
+     */
     override fun onDraw(c: Canvas) {
         val r = height / 2f
-        val ccx = if (right) r else width - r
-        val rr = r - ring.strokeWidth
-        fill.color = if (hot) 0xF0D9622B.toInt() else 0xD0D9622B.toInt()
-        c.drawCircle(ccx, r, rr, fill)
-        c.drawCircle(ccx, r, rr, ring)
-        // 小小的 2×2 格子（工具輪盤的樣子）；自己畫，舊手機沒有 🧰 表情符號
-        val s = width * 0.2f; val gap = width * 0.08f
-        val ix = width * (if (right) 0.55f else 0.45f)
+        val rows = 14
+        val cell = height / rows.toFloat()
+        val cols = kotlin.math.ceil(width / cell).toInt()
+        val ccx = if (right) r else width - r          // 圓心在螢幕外面那一側
+        fun geom(x: Int, y: Int): Boolean {
+            val cx = if (right) x * cell + cell / 2 else width - (x * cell + cell / 2)
+            val dx = cx - ccx; val dy = y * cell + cell / 2 - r
+            return dx * dx + dy * dy <= r * r
+        }
+        // x 從螢幕裡面往邊上數；超出視窗那一側（螢幕邊）也算圓的一部分，才不會在邊上多畫一條框
+        fun inside(x: Int, y: Int): Boolean = when {
+            y < 0 || y >= rows || x < 0 -> false
+            else -> geom(x, y) || (x >= cols && geom(cols - 1, y))
+        }
+        fun edge(x: Int, y: Int) = inside(x, y) && (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1))
+        for (y in 0 until rows) for (x in 0 until cols) {
+            if (!inside(x, y)) continue
+            val col = when {
+                edge(x, y) -> 0xFF3B2A20.toInt()
+                edge(x - 1, y) || edge(x + 1, y) || edge(x, y - 1) || edge(x, y + 1) -> 0xE6FFF8E7.toInt()
+                hot -> 0x66D9622B
+                else -> 0
+            }
+            if (col == 0) continue
+            paint.color = col
+            val left = if (right) x * cell else width - (x + 1) * cell
+            c.drawRect(left, y * cell, left + cell, (y + 1) * cell, paint)
+        }
+        // 2×2 小格子（工具輪盤的樣子）
+        paint.color = 0xFF3B2A20.toInt()
+        val s = cell * 1.2f; val gap = cell * 0.5f
+        val ix = width * (if (right) 0.6f else 0.4f)
         for (i in 0..1) for (j in 0..1) {
             val x = ix - s - gap / 2 + i * (s + gap); val y = r - s - gap / 2 + j * (s + gap)
-            c.drawRoundRect(x, y, x + s, y + s, s * 0.3f, s * 0.3f, icon)
+            c.drawRect(x, y, x + s, y + s, paint)
         }
     }
 }

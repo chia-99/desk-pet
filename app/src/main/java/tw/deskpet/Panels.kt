@@ -174,101 +174,76 @@ fun ColumnScope.MemoPanel(host: PanelHost, today: LocalDate = remember { LocalDa
     }
 }
 
-/** 記事 → 📑 報告：科目、題目、繳交日（下週／選日期）、進度步驟（可以增減）；下面是全部報告，點步驟格子打勾 */
+/** 記事 → 📑 報告：科目、題目、繳交日（下週／第 X 次上課／選日期）；下面是全部報告，勾起來就完成 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColumnScope.ReportTab(host: PanelHost, today: LocalDate = remember { LocalDate.now() }) {
     val ctx = LocalContext.current
+    val cfg = remember { PetConfig.load(PetConfig.prefs(ctx)) }
     val subjects = HomeworkLogic.subjects(PetData.courses)
     var title by remember { mutableStateOf("") }
     var course by remember { mutableStateOf(subjects.firstOrNull() ?: "") }
-    var pickDate by remember { mutableStateOf(false) }
+    var mode by remember { mutableIntStateOf(0) }   // 0 下週、1 第 X 次上課、2 選日期
+    var nth by remember { mutableIntStateOf(2) }
     val week = ReportLogic.nextWeek(today)
     var month by remember { mutableIntStateOf(week.monthValue) }
     var dayOfMonth by remember { mutableIntStateOf(week.dayOfMonth) }
-    var steps by remember { mutableStateOf(ReportLogic.DEFAULT_STEPS) }
-    var editSteps by remember { mutableStateOf(false) }
-    var newStep by remember { mutableStateOf("") }
+    val inTable = course in subjects
+    if (!inTable && mode == 1) mode = 0
+    val nthDate = ReportLogic.nthClassDate(PetData.courses, course, today, cfg.ttDays, nth)
     PxField(title, { title = it }, placeholder = { Text("題目，例如：植物觀察報告") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("科目", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 2.dp))
         subjects.forEach { n -> Chip(n, course == n) { course = n } }
         Chip("其他", course == "") { course = "" }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("繳交", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 2.dp))
-        Chip("下週 ${week.monthValue}/${week.dayOfMonth}", !pickDate) { pickDate = false }
-        Chip("選日期", pickDate) { pickDate = true }
+        Chip("下週 ${week.monthValue}/${week.dayOfMonth}", mode == 0) { mode = 0 }
+        if (inTable) Chip("第 $nth 次上課 ${nthDate.monthValue}/${nthDate.dayOfMonth}", mode == 1) { mode = 1 }
+        Chip("選日期", mode == 2) { mode = 2 }
     }
-    if (pickDate) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (mode == 1) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("第 ", fontSize = 13.sp)
+        Stepper("", nth) { nth = it.coerceIn(1, 8) }
+        Text(" 次上「$course」", fontSize = 13.sp)
+    }
+    if (mode == 2) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Stepper(" 月", month) { month = (it + 11) % 12 + 1 }
         Stepper(" 日", dayOfMonth) { dayOfMonth = (it + 30) % 31 + 1 }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("步驟", fontSize = 13.sp, modifier = Modifier.padding(end = 6.dp))
-        Text(steps.joinToString("→"), fontSize = 12.sp, color = Muted, maxLines = 2, modifier = Modifier.weight(1f))
-        PxTextButton(onClick = { editSteps = !editSteps }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-            Text(if (editSteps) "好了" else "改步驟", fontSize = 12.sp)
-        }
-    }
-    if (editSteps) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            steps.forEachIndexed { i, st -> Chip("$st ✕", false) { if (steps.size > 1) steps = steps.filterIndexed { k, _ -> k != i } } }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PxField(newStep, { newStep = it }, placeholder = { Text("新增步驟，例如：做簡報") }, singleLine = true, modifier = Modifier.weight(1f))
-            PxButton(onClick = { steps = steps + newStep.trim(); newStep = "" }, enabled = newStep.isNotBlank() && steps.size < 8,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text("＋") }
-        }
-        Text("點步驟可以刪掉（至少留一步，最多 8 步）", fontSize = 11.sp, color = Muted)
-    }
     PxButton(onClick = {
-        val due = if (pickDate) HomeworkLogic.pickDue(2, today, week, month, dayOfMonth) else week
-        PetData.addReport(ctx, Report(System.currentTimeMillis(), course, title.trim(), due, steps))
-        host.cheer(); host.say("報告加油！${ReportLogic.dueText(Report(0, course, title, due), today)}")
+        val due = when (mode) { 1 -> nthDate; 2 -> HomeworkLogic.pickDue(2, today, week, month, dayOfMonth); else -> week }
+        PetData.addReport(ctx, Report(System.currentTimeMillis(), course, title.trim(), due))
+        host.cheer(); host.say("報告加油！${ReportLogic.dayText(due)} 交")
         title = ""
     }, enabled = title.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("加入") }
     val list = ReportLogic.sorted(PetData.reports.toList(), today)
-    Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
         list.forEach { ReportRow(it, today) { host.cheer(); host.say("報告完成！好厲害 🎉") } }
     }
-    if (list.isNotEmpty()) Text("做完一步就點那一格；全部做完隔天自動清掉", fontSize = 11.sp, color = Muted)
+    if (list.isNotEmpty()) Text("勾起來就完成；完成的隔天自動清掉", fontSize = 11.sp, color = Muted)
 }
 
-/** 一份報告：上面是科目＋題目＋剩幾天，下面一格一格是步驟 */
+/** 一份報告：勾選框、科目＋題目、剩幾天（過期紅色） */
 @Composable
 fun ReportRow(r: Report, today: LocalDate, onComplete: () -> Unit = {}) {
     val ctx = LocalContext.current
     val late = ReportLogic.overdue(r, today)
     val red = Color(0xFFE53935)
-    val ink = pxInk
-    Column(Modifier.fillMaxWidth().background(Cream).border(2.dp, if (late) red else ink).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                r.label(), Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2,
-                color = if (r.complete) Muted else if (late) red else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (r.complete) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-            )
-            Text("${ReportLogic.progress(r)} · ${ReportLogic.dueText(r, today)}", fontSize = 11.sp, color = if (late) red else Muted,
-                fontWeight = if (late) FontWeight.Bold else FontWeight.Normal)
-            Text("✕", color = Muted, modifier = Modifier.clickable { PetData.removeReport(ctx, r) }.padding(start = 6.dp, end = 2.dp))
-        }
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            r.steps.forEachIndexed { i, st ->
-                val on = i in r.done
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().background(if (on) Orange else pxFace).border(2.dp, ink)
-                        .clickable {
-                            PetData.toggleReportStep(ctx, r, i)
-                            if (!r.complete && PetData.reports.find { it.id == r.id }?.complete == true) onComplete()
-                        }.padding(horizontal = 2.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text((if (on) "✓" else "") + st, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center,
-                        color = if (on) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-        }
+    fun toggle() { val was = r.complete; PetData.toggleReport(ctx, r); if (!was) onComplete() }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth().clickable { toggle() }, verticalAlignment = Alignment.CenterVertically) {
+        PxCheck(r.complete, { toggle() }, modifier = Modifier.size(36.dp))
+        Text(
+            r.label(), Modifier.weight(1f), fontSize = 13.sp, maxLines = 2,
+            fontWeight = if (r.complete) FontWeight.Normal else FontWeight.Bold,
+            color = when { r.complete -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
+            textDecoration = if (r.complete) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+        )
+        Text(if (r.complete || late) ReportLogic.dueText(r, today) else ReportLogic.dueText(r, today) + " · " + ReportLogic.dayText(r.due),
+            fontSize = 11.sp, color = if (late) red else Muted)
+        Text("✕", color = Muted, modifier = Modifier.clickable { PetData.removeReport(ctx, r) }.padding(6.dp))
     }
 }
 

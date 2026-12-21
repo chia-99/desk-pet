@@ -70,9 +70,9 @@ class V21ShotsTest {
         PetData.homework += Homework(3, "英文", "單字 L5", today.plusDays(2))
         PetData.homework += Homework(4, "物理", "實驗報告", today.minusDays(2), done = today)
         PetData.reports.clear()
-        PetData.reports += Report(11, "自然", "植物觀察報告", today.plusDays(3), done = setOf(0, 1))
-        PetData.reports += Report(12, "社會", "社區訪問", today.minusDays(1), listOf("訪問", "整理", "做海報"), setOf(0))
-        PetData.reports += Report(13, "國文", "讀書心得", today.plusDays(9), listOf("讀書", "寫心得"))
+        PetData.reports += Report(11, "自然", "植物觀察報告", today.plusDays(3))
+        PetData.reports += Report(12, "社會", "社區訪問", today.minusDays(1))
+        PetData.reports += Report(13, "國文", "讀書心得", today.plusDays(9), today)
         PetData.notes.clear(); PetData.notes += Note(3, "週五倒垃圾"); PetData.notes += Note(4, "買牛奶"); PetData.pinnedNote = 4
     }
 
@@ -107,6 +107,21 @@ class V21ShotsTest {
             }
         }
         save(grab(), "v21_torch_btn")
+    }
+
+    @Test fun pixelHandle() {
+        if (!on) return
+        val d = rule.activity.resources.displayMetrics.density
+        rule.setContent {
+            Box(Modifier.size(393.dp, 120.dp)) {
+                Box(Modifier.offset(0.dp, 0.dp).size(130.dp, 120.dp).background(Color(0xFF8EC5E8)))
+                Box(Modifier.offset(131.dp, 0.dp).size(130.dp, 120.dp).background(Color(0xFF1B2838)))
+                Box(Modifier.offset(262.dp, 0.dp).size(131.dp, 120.dp).background(Color(0xFFF4F4F4)))
+                for (k in 0..2) AndroidView({ HandleView(it, d).apply { hot = k == 2; right = k != 1 } },
+                    Modifier.offset(if (k == 1) 131.dp else (130 + k * 131 - 24).dp, 28.dp).size(24.dp, 64.dp))
+            }
+        }
+        save(grab(), "v21_handle")
     }
 
     @Test fun wheelGlanceReports() {

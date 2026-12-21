@@ -299,8 +299,8 @@ object PetData {
         val i = reports.indexOfFirst { it.id == r.id }
         if (i >= 0) { reports[i] = r; save(ctx) }
     }
-    /** 點一格步驟 */
-    fun toggleReportStep(ctx: Context, r: Report, step: Int) = updateReport(ctx, ReportLogic.toggle(r, step, LocalDate.now()))
+    /** 打勾／取消打勾 */
+    fun toggleReport(ctx: Context, r: Report) = updateReport(ctx, ReportLogic.toggle(r, LocalDate.now()))
     fun pruneReports(ctx: Context) {
         val keep = ReportLogic.prune(reports.toList(), LocalDate.now())
         if (keep.size != reports.size) { reports.clear(); reports += keep; save(ctx) }
