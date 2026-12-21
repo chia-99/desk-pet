@@ -51,6 +51,14 @@ object Timetable {
         return "📘 ${s.start - nowMin} 分鐘後上課 ${s.course.name}$room"
     }
 
+    /** 今天有課的每一節（照節次排） */
+    fun todaySlots(courses: Map<String, Course>, times: List<Int>, day: Int): List<Slot> =
+        times.mapIndexedNotNull { i, t -> courses[key(day, i + 1)]?.let { Slot(i + 1, t, it) } }
+
+    /** 現在這一節（上課中：開始後 50 分鐘內），不在上課就是下一節 */
+    fun current(slots: List<Slot>, nowMin: Int): Slot? =
+        slots.lastOrNull { nowMin >= it.start && nowMin < it.start + 50 } ?: slots.firstOrNull { it.start > nowMin }
+
     fun hhmm(m: Int) = "%02d:%02d".format((m / 60) % 24, m % 60)
 }
 

@@ -106,8 +106,8 @@ object PetData {
     var noClassDate by mutableStateOf("")
     /** 作業（完成的隔天自動清掉） */
     val homework = mutableStateListOf<Homework>()
-    /** 🗒️ 記事上次停在哪個分頁：0 提醒、1 便利貼、2 倒數 */
-    var memoTab by mutableIntStateOf(0)
+    /** 🗒️ 記事要打開哪個分頁（[MemoTabs]，預設作業） */
+    var memoTab by mutableIntStateOf(MemoTabs.HOMEWORK)
     /** 小遊戲：快跑前 5 名（公尺）、今天拿了多少親密度、掛機進度 */
     val runnerTop = mutableStateListOf<Int>()
     var idleSave by mutableStateOf("")
@@ -176,7 +176,6 @@ object PetData {
         idleSave = p.getString("idleSave", "") ?: ""
         idleSeen = p.getLong("idleSeen", 0L)
         homework += HomeworkLogic.prune(HomeworkLogic.decode(p.getString("homework", "") ?: ""), LocalDate.now())
-        memoTab = p.getInt("memoTab", 0)
     }
 
     fun save(ctx: Context) {
@@ -220,7 +219,6 @@ object PetData {
             .putString("gameDate", gameDate)
             .putInt("gameGiven", gameGiven)
             .putString("homework", HomeworkLogic.encode(homework))
-            .putInt("memoTab", memoTab)
             .apply()
     }
 

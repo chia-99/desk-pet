@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 fun SleepAlert(
     text: String, petTop: Dp, petBottom: Dp, snoozeMin: Int, dark: Boolean,
     onSleep: () -> Unit, onSnooze: () -> Unit, onSkip: () -> Unit,
+    moon: Boolean = false,
 ) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -52,6 +53,11 @@ fun SleepAlert(
                     .border(1.5.dp, Color(0xFF999999), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
+        // 寵物收起來時：寵物的位置換成一個大月亮
+        if (moon) Text(
+            "🌙", fontSize = 72.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().offset(y = (petTop + petBottom) / 2 - 50.dp).alpha(a),
+        )
         // 三個按鈕：寵物腳下
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 40.dp).offset(y = petBottom + 10.dp).alpha(a),

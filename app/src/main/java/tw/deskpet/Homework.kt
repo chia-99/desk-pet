@@ -25,6 +25,22 @@ object HomeworkLogic {
         return today.plusDays(7)
     }
 
+    /** 課表上有的科目（照星期一第一節開始的順序，不重複） */
+    fun subjects(courses: Map<String, Course>): List<String> =
+        courses.entries.map { (k, c) -> k.split("-").let { (d, p) -> Triple(d.toInt(), p.toInt(), c.name) } }
+            .sortedWith(compareBy({ it.first }, { it.second })).map { it.third }.filter { it.isNotBlank() }.distinct()
+
+    /** 繳交日：0 下次上課、1 明天、2 指定的月日（已經過了就算明年） */
+    fun pickDue(mode: Int, today: LocalDate, nextClass: LocalDate, month: Int, day: Int): LocalDate = when (mode) {
+        0 -> nextClass
+        1 -> today.plusDays(1)
+        else -> {
+            val ym = java.time.YearMonth.of(today.year, month)
+            val d = LocalDate.of(today.year, month, day.coerceIn(1, ym.lengthOfMonth()))
+            if (d.isBefore(today)) d.plusYears(1) else d
+        }
+    }
+
     /** 清單順序：過期沒交的最上面，再按繳交日；完成的放最下面 */
     fun sorted(list: List<Homework>, today: LocalDate): List<Homework> =
         list.sortedWith(compareBy<Homework>({ it.done != null }, { if (it.done == null && it.due.isBefore(today)) 0 else 1 }, { it.due }, { it.id }))

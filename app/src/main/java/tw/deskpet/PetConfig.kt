@@ -70,6 +70,8 @@ data class PetConfig(
     val zonePos: Int = 50,            // 選單區的上下位置（%）
     val zoneSize: Int = 48,           // 選單區半徑 dp
     val wheelHit: Int = 1,            // 滑動選取範圍：0 只有按鈕、1 環狀、2 扇形
+    val wheelGlance: Boolean = true,  // 輪盤另一邊顯示便利貼／提醒／作業
+    val ttPeekSec: Int = 2,           // 滑過「課表」的預覽，手指離開後再留幾秒
     // 鍵盤模式
     val typingDodge: Boolean = true,
     val kbRight: Boolean = true,
@@ -178,7 +180,7 @@ data class PetConfig(
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
         "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble,
         "autoStandby" to autoStandby,
-        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit,
+        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit, "wheelGlance" to wheelGlance, "ttPeekSec" to ttPeekSec,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
         "typePass" to typePass, "torchLevel" to torchLevel, "torchRemind" to torchRemind,
         "mqText" to mqText, "mqColor" to mqColor, "mqBg" to mqBg, "mqSpeed" to mqSpeed, "mqFx" to mqFx, "mqRecent" to mqRecent,
@@ -232,7 +234,7 @@ data class PetConfig(
                 menu = get("menu"),
                 // v1.2 以前沒有這個欄位：當時只有前 7 個功能
                 menuKnown = if (all.containsKey("menu") && !all.containsKey("menuKnown")) LEGACY_MENU else get("menuKnown"),
-                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"), wheelHit = get("wheelHit"),
+                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"), wheelHit = get("wheelHit"), wheelGlance = get("wheelGlance"), ttPeekSec = get("ttPeekSec"),
                 typingDodge = get("typingDodge"), kbRight = get("kbRight"), kbScale = get("kbScale"), typeAnim = get("typeAnim"), thinkAnim = get("thinkAnim"),
                 typePass = get("typePass"), torchLevel = get("torchLevel"), torchRemind = get("torchRemind"),
                 mqText = get("mqText"), mqColor = get("mqColor"), mqBg = get("mqBg"), mqSpeed = get("mqSpeed"), mqFx = get("mqFx"), mqRecent = get("mqRecent"),
