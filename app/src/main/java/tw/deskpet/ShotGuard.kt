@@ -55,6 +55,12 @@ class HidingWindowManager(private val base: WindowManager) : WindowManager by ba
         if (hidden) { if (lp.alpha != 0f) saved[v] = lp.alpha; lp.alpha = 0f }
     }
 
+    // Kotlin 的 `by` 不會轉交 Java 介面的 default 方法（原本會直接丟例外），用到的要自己轉
+    @androidx.annotation.RequiresApi(30)
+    override fun getCurrentWindowMetrics(): android.view.WindowMetrics = base.currentWindowMetrics
+    @androidx.annotation.RequiresApi(30)
+    override fun getMaximumWindowMetrics(): android.view.WindowMetrics = base.maximumWindowMetrics
+
     override fun addView(view: View, params: ViewGroup.LayoutParams) { track(view, params); base.addView(view, params) }
     override fun updateViewLayout(view: View, params: ViewGroup.LayoutParams) { track(view, params); base.updateViewLayout(view, params) }
     override fun removeView(view: View) { forget(view); base.removeView(view) }
