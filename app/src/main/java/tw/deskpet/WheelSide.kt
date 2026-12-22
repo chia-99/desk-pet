@@ -15,6 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -29,8 +33,8 @@ import java.time.LocalDate
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** 輪盤旁邊的重點卡：每一行文字，late = 過期（紅色） */
-data class GlanceLine(val text: String, val late: Boolean = false)
+/** 輪盤旁邊的重點卡：每一項的文字，sub = 下面一行小字的日期，late = 過期（紅色） */
+data class GlanceLine(val text: String, val late: Boolean = false, val sub: String? = null)
 data class Glance(
     val notes: List<GlanceLine>, val reminders: List<GlanceLine>, val homework: List<GlanceLine>,
     val reports: List<GlanceLine> = emptyList(), val countdowns: List<GlanceLine> = emptyList(),
@@ -51,15 +55,20 @@ object WheelSideLogic {
     /** 卡片的位置和大小（dp）：x, y 左上角，w 寬，maxH 最高 */
     data class CardSpot(val x: Float, val y: Float, val w: Float, val maxH: Float)
 
-    /** 輪盤旁邊兩張卡：week = 看課表時的整週課表；glance = 重點卡（null = 看課表時接在課表下面） */
-    data class PeekLayout(val week: CardSpot?, val glance: CardSpot?)
+    /** 輪盤旁邊兩張卡：week = 看課表時的整週課表；glance = 重點卡（null = 看課表時接在課表下面）；maxScale = 重點卡最多放多大 */
+    data class PeekLayout(val week: CardSpot?, val glance: CardSpot?, val maxScale: Float = SCALE_MAX)
+
+    /** 重點卡大小：100% 時側欄寬 [SIDE_W] dp */
+    const val SIDE_W = 160f
+    const val SCALE_MIN = 0.8f
+    const val SCALE_MAX = 1.5f
 
     /**
      * 打開輪盤時就一次決定好兩張卡的位置，看課表時重點卡不用移動：
      * 整週課表放輪盤上下比較大的那邊（全寬）；重點卡放輪盤另一側（側邊 ≥ 72dp），
      * 高度只用課表沒佔到的那一段，所以兩張不會疊到。側邊太窄才放到上下另一邊。
      */
-    fun sideLayout(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float): PeekLayout {
+    fun sideLayout(cx: Float, cy: Float, n: Int, fanLeft: Boolean, sw: Float, sh: Float, scale: Float = 1f): PeekLayout {
         val r = wheelRadius(n).value
         val halfW = 31f + 6f; val halfH = 26f + 6f            // 按鈕一半大小＋一點空隙
         val margin = 10f; val top = 36f
@@ -76,22 +85,24 @@ object WheelSideLogic {
             weekBelow -> belowSpot
             else -> aboveSpot(minOf(above, 320f))
         }
+        // 拖大重點卡最多到輪盤按鈕旁邊（側欄寬度放得下的大小）
+        val maxScale = (side / SIDE_W).coerceIn(SCALE_MIN, SCALE_MAX)
         if (side >= 72f) {
-            val gw = minOf(side, 170f)
+            val gw = minOf(side, SIDE_W * scale.coerceIn(SCALE_MIN, SCALE_MAX))
             val bandTop = if (week != null && !weekBelow) week.y + week.maxH + margin else top
             val bandBot = if (week != null && weekBelow) week.y - margin else sh - margin
             // 側欄可以高一點（五類都放得下），往上挪讓整張都在課表上面那段
-            val h = minOf(440f, bandBot - bandTop)
+            val h = minOf(440f * maxOf(1f, scale), bandBot - bandTop)
             if (h >= 70f) {
                 val y = (cy - 160f).coerceIn(bandTop, maxOf(bandTop, bandBot - h))
-                return PeekLayout(week, CardSpot(if (fanLeft) margin else sw - gw - margin, y, gw, h))
+                return PeekLayout(week, CardSpot(if (fanLeft) margin else sw - gw - margin, y, gw, h), maxScale)
             }
         }
         // 側邊放不下：重點卡放上下的另一邊；也放不下就看課表時接在課表下面
         val other = if (week == null) maxOf(above, below) else if (weekBelow) above else below
         val otherBelow = if (week == null) below >= above else !weekBelow
-        if (other < 70f) return PeekLayout(week, null)
-        return PeekLayout(week, if (otherBelow) belowSpot else aboveSpot(minOf(above, 260f)))
+        if (other < 70f) return PeekLayout(week, null, SCALE_MAX)
+        return PeekLayout(week, if (otherBelow) belowSpot else aboveSpot(minOf(above, 260f)), SCALE_MAX)
     }
 
     fun editSpot(index: Int, n: Int, fanLeft: Boolean): Pair<Float, Float> {
@@ -124,19 +135,19 @@ object WheelSideLogic {
         val ns = (listOfNotNull(pin?.let { GlanceLine("📌 ${it.text}") }) +
             notes.filter { it.id != pinned }.take(1).map { GlanceLine(it.text) }).take(2)
         val rs = reminders.filter { it.first in (nowMs + 1) until midnightMs }.sortedBy { it.first }.take(2)
-            .map { GlanceLine("${Timestamps.hhmm(it.first)} ${it.second}") }
+            .map { GlanceLine(it.second, sub = "${DateText.day(today)} ${Timestamps.hhmm(it.first)} · 今天") }
         val hw = HomeworkLogic.sorted(homework.filter { it.done == null }, today).take(3).map { h ->
             val late = HomeworkLogic.overdue(h, today)
-            GlanceLine(h.label() + if (late) "（過期）" else " " + HomeworkLogic.dueText(h, today).substringBefore(' '), late)
+            GlanceLine(h.label(), late, DateText.of(h.due, today))
         }
-        // 報告：還沒完成的最近 2 份，「自然 植物觀察報告 還有 3 天」
+        // 報告：還沒完成的最近 2 份，下面一行「12/25（五）· 還有 3 天」
         val rp = ReportLogic.sorted(reports.filter { !it.complete }, today).take(2).map { r ->
-            GlanceLine("${r.label()} ${ReportLogic.dueText(r, today)}", ReportLogic.overdue(r, today))
+            GlanceLine(r.label(), ReportLogic.overdue(r, today), DateText.of(r.due, today))
         }
-        // 倒數：30 天內最近的 2 個，「段考 5 天」，當天「段考 🎉今天」
+        // 倒數：30 天內最近的 2 個，當天加 🎉
         val cd = countdowns.map { it to DateMath.daysLeft(it, today) }.filter { it.second in 0..COUNTDOWN_DAYS }
             .sortedBy { it.second }.take(2)
-            .map { (c, d) -> GlanceLine(if (d == 0L) "${c.name} 🎉今天" else "${c.name} $d 天") }
+            .map { (c, d) -> GlanceLine(if (d == 0L) "${c.name} 🎉" else c.name, sub = DateText.of(today.plusDays(d), today)) }
         return Glance(ns, rs, hw, rp, cd)
     }
 }
@@ -150,7 +161,10 @@ fun WheelSide(
     items: List<MenuItem>, cx: Dp, cy: Dp, fanLeft: Boolean, hover: Int, dark: Boolean,
     glance: Glance?, peek: Boolean, showEdit: Boolean, today: Int, nowMin: Int,
     onGlance: (Int) -> Unit, onEdit: () -> Unit,
+    scale: Float = 1f, onScale: ((Float) -> Unit)? = null,
 ) {
+    // 重點卡大小：拖右下角 ◢ 時跟著變，放開才存（onScale = null 不能拖，例如手指正在滑選功能）
+    var s by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(scale) }
     val sw = LocalConfiguration.current.screenWidthDp.dp
     val sh = LocalConfiguration.current.screenHeightDp.dp
     val ink = if (dark) Color(0xFFF1E3D3) else Color(0xFF3B2A20)
@@ -166,24 +180,52 @@ fun WheelSide(
             Triple("📚 作業", glance.homework, MemoTabs.HOMEWORK), Triple("📑 報告", glance.reports, MemoTabs.REPORT),
             Triple("⏳ 倒數", glance.countdowns, MemoTabs.COUNTDOWN),
         ).filter { it.second.isNotEmpty() }
+        val red = Color(0xFFE53935)
+        // 兩張卡的位置打開時就決定好：看課表時重點卡不動，課表出現在上面或下面
+        val lay = WheelSideLogic.sideLayout(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value, s)
+        // 字的大小跟著重點卡；側欄窄的時候不能比放得下的還大
+        val eff = s.coerceAtMost(maxOf(WheelSideLogic.SCALE_MIN, lay.maxScale))
         @Composable fun Section(title: String, lines: List<GlanceLine>, tab: Int, narrow: Boolean, m: Modifier = Modifier) = Column(m) {
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = head, modifier = Modifier.padding(top = 3.dp))
+            val k = if (narrow) eff * 0.92f else eff
+            Text(title, fontSize = (12 * k).sp, fontWeight = FontWeight.Bold, color = head, modifier = Modifier.padding(top = 3.dp))
             lines.forEach { l ->
                 HorizontalDivider(color = muted.copy(alpha = 0.25f))
-                Text(l.text, fontSize = if (narrow) 11.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (l.late) Color(0xFFE53935) else ink,
-                    modifier = Modifier.fillMaxWidth().clickable { onGlance(tab) }.padding(vertical = 2.dp))
+                Column(Modifier.fillMaxWidth().clickable { onGlance(tab) }.padding(vertical = 2.dp)) {
+                    Text(l.text, fontSize = (12 * k).sp, lineHeight = (15 * k).sp, maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis, color = if (l.late) red else ink)
+                    // 日期一定要看得完整：側欄窄時「12/25（五）」和「還有 3 天」分兩行
+                    l.sub?.let { sub ->
+                        val subs = if (narrow) sub.split("· ") else listOf(sub)
+                        subs.forEach { Text(it, fontSize = (10 * k).sp, lineHeight = (12 * k).sp, maxLines = 1, softWrap = false, color = if (l.late) red else muted) }
+                    }
+                }
             }
         }
         @Composable fun GlanceCard(spot: WheelSideLogic.CardSpot) {
             val narrow = spot.w < 140f
-            if (spot.w >= 300f) Row(boxMod(spot), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                parts.forEach { (t, l, tab) -> Section(t, l, tab, narrow, Modifier.weight(1f)) }
-            } else Column(boxMod(spot).verticalScroll(rememberScrollState())) {
-                parts.forEach { (t, l, tab) -> Section(t, l, tab, narrow) }
+            val leftCard = spot.x + spot.w / 2 < sw.value / 2
+            Box(Modifier.offset(spot.x.dp, spot.y.dp).width(spot.w.dp).heightIn(max = spot.maxH.dp)) {
+                val face = Modifier.fillMaxWidth().pxShadow(ink).background(card).border(3.dp, ink).padding(horizontal = 8.dp, vertical = 6.dp)
+                if (spot.w >= 300f) Row(face, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    parts.forEach { (t, l, tab) -> Section(t, l, tab, narrow, Modifier.weight(1f)) }
+                } else Column(face.verticalScroll(rememberScrollState())) {
+                    parts.forEach { (t, l, tab) -> Section(t, l, tab, narrow) }
+                }
+                // 右下角（卡片在右邊時是左下角）◢：拖它調大小
+                if (onScale != null) Box(
+                    Modifier.align(if (leftCard) Alignment.BottomEnd else Alignment.BottomStart).size(26.dp)
+                        .background(Orange).border(2.dp, ink)
+                        .pointerInput(Unit) {
+                            detectDragGestures(onDragEnd = { onScale(s) }) { ch, d ->
+                                ch.consume()
+                                val dx = (if (leftCard) d.x else -d.x) / density
+                                s = (s + (dx + d.y / density * 0.5f) / WheelSideLogic.SIDE_W)
+                                    .coerceIn(WheelSideLogic.SCALE_MIN, maxOf(WheelSideLogic.SCALE_MIN, lay.maxScale))
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (leftCard) "◢" else "◣", fontSize = 13.sp, color = Color.White) }
             }
         }
-        // 兩張卡的位置打開時就決定好：看課表時重點卡不動，課表出現在上面或下面
-        val lay = WheelSideLogic.sideLayout(cx.value, cy.value, items.size, fanLeft, sw.value, sh.value)
         if (peek) {
             val spot = lay.week ?: lay.glance
             if (spot != null) {
@@ -295,7 +337,7 @@ private fun WeekPeek(mod: Modifier, cfg: PetConfig, today: Int, nowPeriod: Int?,
                     val t = d == today
                     val now = t && p == nowPeriod
                     Box(
-                        Modifier.weight(1f).height(22.dp).padding(horizontal = 1.dp)
+                        Modifier.weight(1f).height(20.dp).padding(horizontal = 1.dp)
                             .background(if (c != null) Color(Timetable.COLORS[c.color.coerceIn(0, Timetable.COLORS.size - 1)]) else empty)
                             .border(if (now) 3.dp else if (t) 2.dp else 1.dp, if (now) ink else if (t) Orange else line),
                         contentAlignment = Alignment.Center,
@@ -307,10 +349,11 @@ private fun WeekPeek(mod: Modifier, cfg: PetConfig, today: Int, nowPeriod: Int?,
                 }
             }
         }
-        val due = HomeworkLogic.dueOn(PetData.homework.toList(), LocalDate.now()).map { "📚 " + it.label() } +
-            ReportLogic.sorted(PetData.reports.filter { !it.complete && ReportLogic.daysLeft(it, LocalDate.now()) <= 3 }, LocalDate.now())
-                .map { "📑 ${it.label()} ${ReportLogic.dueText(it, LocalDate.now())}" }
-        if (due.isNotEmpty()) Text("要交：" + due.joinToString("　"), fontSize = 11.sp, color = head, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+        val td = LocalDate.now()
+        val due = HomeworkLogic.dueOn(PetData.homework.toList(), td).map { "📚 ${it.label()} ${DateText.of(it.due, td)}" } +
+            ReportLogic.sorted(PetData.reports.filter { !it.complete && ReportLogic.daysLeft(it, td) <= 3 }, td)
+                .map { "📑 ${it.label()} ${DateText.of(it.due, td)}" }
+        if (due.isNotEmpty()) Text("要交：" + due.joinToString("　"), fontSize = 10.sp, lineHeight = 12.sp, color = head, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         extra()
     }
 }

@@ -1152,6 +1152,9 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                         items, pcx.dp, pcy.dp, fanLeft, wheelHover.value, dk, glance, wheelPeek.value, wheelEdit.value, weekday(), nowMin(),
                         onGlance = { tab -> closeWheel(); openPanel(MenuItem.MEMO, tab = tab) },
                         onEdit = { closeWheel(); openPanel(MenuItem.TIMETABLE, ttEdit = true) },
+                        scale = cfg.glanceScale / 100f,
+                        // 用點的打開才能拖 ◢ 調大小（滑選時手指正在選功能）
+                        onScale = if (live) null else { v -> cfg.copy(glanceScale = Math.round(v * 100).coerceIn(80, 150)).save(prefs) },
                     )
                 }
             }

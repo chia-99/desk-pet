@@ -131,4 +131,58 @@ class V22ShotsTest {
         rule.runOnUiThread { dk.value = true }
         save(grab(), "v22_wheel_week_dark")
     }
+
+    @Test fun glanceDatesAndScale() {
+        if (!on) return
+        seed()
+        val today = LocalDate.now()
+        PetData.countdowns.clear()
+        PetData.countdowns += Countdown(1, "段考", today.plusDays(5), false)
+        PetData.countdowns += Countdown(2, "生日", today.plusDays(23), true)
+        val d = rule.activity.resources.displayMetrics.density
+        val cfg = PetConfig()
+        val items = cfg.menuItems().filter { !it.needsPet }
+        val pw = PetPainter.boxSize(cfg, d).first / d
+        val cx = 393f - cfg.zoneSize * 0.5f - pw * 0.25f; val cy = 360f
+        val sc = mutableStateOf(1f)
+        val now = System.currentTimeMillis()
+        val glance = WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, listOf(now + 3_600_000L to "喝水"), PetData.homework, today, now, now + 4 * 3_600_000L, PetData.reports, PetData.countdowns)
+        rule.setContent {
+            PetTheme(false) {
+                Box(Modifier.fillMaxSize().background(Color(0xFFFAFAFA))) {
+                    Wheel(items, cx.dp, cy.dp, {}, {}, fanLeft = true, hover = -1, dark = false)
+                    androidx.compose.runtime.key(sc.value) {
+                        WheelSide(items, cx.dp, cy.dp, true, -1, false, glance, false, true, 3, 9 * 60 + 20, {}, {}, scale = sc.value, onScale = {})
+                    }
+                }
+            }
+        }
+        save(grab(), "v23_glance_100")
+        rule.runOnUiThread { sc.value = 1.5f }
+        save(grab(), "v23_glance_150")
+    }
+
+    @Test fun memoDates() {
+        if (!on) return
+        seed()
+        val today = LocalDate.now()
+        PetData.countdowns.clear()
+        PetData.countdowns += Countdown(1, "段考", today.plusDays(5), false)
+        PetData.countdowns += Countdown(2, "生日", today.plusDays(23), true)
+        val tab = mutableIntStateOf(MemoTabs.HOMEWORK)
+        rule.setContent {
+            PetTheme(false) {
+                Box(Modifier.background(Color(0xFF5A7FA8))) {
+                    androidx.compose.runtime.key(tab.intValue) {
+                        PetData.memoTab = tab.intValue
+                        Panel(MenuItem.MEMO, host, 8)
+                    }
+                }
+            }
+        }
+        listOf(MemoTabs.HOMEWORK, MemoTabs.REPORT, MemoTabs.COUNTDOWN).forEach { t ->
+            rule.runOnUiThread { tab.intValue = t }
+            save(grab(), "v23_memo_$t")
+        }
+    }
 }

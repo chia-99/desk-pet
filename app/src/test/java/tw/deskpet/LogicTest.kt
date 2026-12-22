@@ -646,9 +646,10 @@ class LogicTest {
         val sorted = HomeworkLogic.sorted(listOf(later, done, tmr, late), wed)
         assertEquals(listOf(1L, 2L, 3L, 4L), sorted.map { it.id })
         assertTrue(HomeworkLogic.overdue(late, wed) && !HomeworkLogic.overdue(done, wed))
-        assertEquals("過期 1 天", HomeworkLogic.dueText(late, wed))
-        assertEquals("明天 12/24", HomeworkLogic.dueText(tmr, wed))
-        assertEquals("週五 12/25", HomeworkLogic.dueText(later, wed))
+        assertEquals("12/22（二）· 過期 1 天", HomeworkLogic.dueText(late, wed))
+        assertEquals("12/24（四）· 還有 1 天", HomeworkLogic.dueText(tmr, wed))
+        assertEquals("12/25（五）· 還有 2 天", HomeworkLogic.dueText(later, wed))
+        assertEquals("12/23（三）· 今天", DateText.of(wed, wed))
         // 完成的隔天清掉
         assertEquals(4, HomeworkLogic.prune(sorted, wed).size)
         assertEquals(3, HomeworkLogic.prune(sorted, wed.plusDays(1)).size)
@@ -663,9 +664,9 @@ class LogicTest {
         val wed = LocalDate.of(2026, 12, 23)
         val list = listOf(Homework(1, "數學", "習作 p.32", wed.plusDays(1)), Homework(2, "英文", "單字 L5", wed.plusDays(1)),
             Homework(3, "國文", "作文", wed.minusDays(1)), Homework(4, "數學", "考卷訂正", wed))
-        assertEquals("📚 明天要交：\n數學 習作 p.32\n英文 單字 L5", HomeworkLogic.eveningLine(list, wed))
+        assertEquals("📚 明天 12/24（四） 要交：\n數學 習作 p.32\n英文 單字 L5", HomeworkLogic.eveningLine(list, wed))
         assertNull(HomeworkLogic.eveningLine(list, wed.plusDays(3)))
-        assertEquals("📚 今天要交：\n國文 作文（過期了！）\n數學 考卷訂正", HomeworkLogic.morningLine(list, wed))
+        assertEquals("📚 今天 12/23（三） 要交：\n國文 作文　12/22（二）· 過期 1 天\n數學 考卷訂正", HomeworkLogic.morningLine(list, wed))
         assertEquals("📚 要交：考卷訂正", HomeworkLogic.classExtra(list, "數學", wed))
         assertNull(HomeworkLogic.classExtra(list, "英文", wed))
         // 完成的不提醒
@@ -703,8 +704,10 @@ class LogicTest {
         val g = WheelSideLogic.glance(notes, 2, rs, hw, wed, now, mid)
         assertEquals(listOf("📌 買牛奶", "最新"), g.notes.map { it.text })
         assertEquals(2, g.reminders.size)
-        assertTrue(g.reminders[0].text.endsWith("伸展") && g.reminders[1].text.endsWith("喝水"))
-        assertEquals(listOf("國文 作文（過期）", "數學 習作 明天", "英文 單字 週五"), g.homework.map { it.text })
+        assertTrue(g.reminders[0].text == "伸展" && g.reminders[1].text == "喝水")
+        assertEquals(listOf("國文 作文", "數學 習作", "英文 單字"), g.homework.map { it.text })
+        assertEquals(listOf("12/22（二）· 過期 1 天", "12/24（四）· 還有 1 天", "12/25（五）· 還有 2 天"), g.homework.map { it.sub })
+        assertTrue(g.reminders[0].sub!!.startsWith("12/23（三）") && g.reminders[0].sub!!.endsWith("· 今天"))
         assertEquals(listOf(true, false, false), g.homework.map { it.late })
         assertTrue(WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), wed, now, mid).isEmpty)
     }
@@ -749,15 +752,15 @@ class LogicTest {
     @Test fun reportDoneAndReminders() {
         val today = LocalDate.of(2026, 12, 21)   // 週一
         var r = Report(1, "自然", "植物觀察報告", today.plusDays(3))
-        assertEquals("還有 3 天", ReportLogic.dueText(r, today))
-        assertEquals(listOf("📑 自然 植物觀察報告 還有 3 天（週四交）"), ReportLogic.morningLines(listOf(r), today))
+        assertEquals("12/24（四）· 還有 3 天", ReportLogic.dueText(r, today))
+        assertEquals(listOf("📑 自然 植物觀察報告 12/24（四）· 還有 3 天"), ReportLogic.morningLines(listOf(r), today))
         // 只有剩 3 天、1 天、當天會提醒
         assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(1)).isEmpty())
-        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(2)).first().contains("明天要交"))
-        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).first().contains("今天要交"))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(2)).first().contains("還有 1 天"))
+        assertTrue(ReportLogic.morningLines(listOf(r), today.plusDays(3)).first().endsWith("· 今天"))
         assertTrue(ReportLogic.overdue(r, today.plusDays(4)))
-        assertEquals("過期 1 天", ReportLogic.dueText(r, today.plusDays(4)))
-        assertEquals("週四 12/24", ReportLogic.dayText(r.due))
+        assertEquals("12/24（四）· 過期 1 天", ReportLogic.dueText(r, today.plusDays(4)))
+        assertEquals("12/24（四）", ReportLogic.dayText(r.due))
         // 勾起來：完成、不提醒、隔天清掉；再勾一次取消
         r = ReportLogic.toggle(r, today)
         assertTrue(r.complete); assertEquals(today, r.done)
@@ -806,16 +809,17 @@ class LogicTest {
             listOf(Report(1, "自然", "植物觀察報告", today.plusDays(3)), Report(2, "", "專題", today.minusDays(2))))
         assertEquals(2, g.reports.size)
         assertTrue(g.reports[0].late)
-        assertEquals("自然 植物觀察報告 還有 3 天", g.reports[1].text)
+        assertEquals("自然 植物觀察報告", g.reports[1].text)
+        assertEquals("12/24（四）· 還有 3 天", g.reports[1].sub)
         assertTrue(!g.isEmpty)
     }
 
     @Test fun peekKeepsGlanceApart() {
         // 看課表時：整週課表全寬放上下大的那邊，重點卡跟它不能疊到，也不能蓋到按鈕
-        for (sw in listOf(360f, 393f, 412f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
+        for (sc in listOf(0.8f, 1f, 1.5f)) for (sw in listOf(360f, 393f, 412f, 600f)) for (sh in listOf(640f, 760f, 852f)) for (n in 3..10) for (fanLeft in listOf(true, false)) {
             val r = wheelRadius(n).value
             for (cx in listOf(if (fanLeft) sw - 40f else 40f, sw / 2)) for (cy in listOf(r + 40f, sh / 2, sh - r - 30f)) {
-                val lay = WheelSideLogic.sideLayout(cx, cy, n, fanLeft, sw, sh)
+                val lay = WheelSideLogic.sideLayout(cx, cy, n, fanLeft, sw, sh, sc)
                 val spots = listOfNotNull(lay.week, lay.glance)
                 for (c in spots) {
                     assertTrue("夠大 $c", c.w >= 72f && c.maxH >= 70f)
@@ -842,10 +846,11 @@ class LogicTest {
             Countdown(5, "過了", today.minusDays(1), false),
         )
         val g = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L, emptyList(), cs)
-        assertEquals(listOf("聖誕 🎉今天", "段考 5 天"), g.countdowns.map { it.text })
+        assertEquals(listOf("聖誕 🎉", "段考"), g.countdowns.map { it.text })
+        assertEquals(listOf("12/21（一）· 今天", "12/26（六）· 還有 5 天"), g.countdowns.map { it.sub })
         assertTrue(!g.isEmpty)
         val g30 = WheelSideLogic.glance(emptyList(), -1, emptyList(), emptyList(), today, 0L, 1L, emptyList(), listOf(Countdown(1, "x", today.plusDays(30), false), Countdown(2, "y", today.plusDays(31), false)))
-        assertEquals(listOf("x 30 天"), g30.countdowns.map { it.text })
+        assertEquals(listOf("1/20（三）· 還有 30 天"), g30.countdowns.map { it.sub })
     }
 
     @Test fun glanceStaysAtSideWhenRoomy() {
@@ -856,6 +861,17 @@ class LogicTest {
             assertTrue("側邊 $g", g.x == 10f && g.w < 200f)
             assertTrue(!(g.y < w.y + w.maxH && g.y + g.maxH > w.y))
         }
+    }
+
+    @Test fun glanceScaleWidensSideCard() {
+        val small = WheelSideLogic.sideLayout(560f, 400f, 8, true, 600f, 852f, 0.8f)
+        val big = WheelSideLogic.sideLayout(560f, 400f, 8, true, 600f, 852f, 1.5f)
+        assertTrue("${small.glance} ${big.glance}", big.glance!!.w > small.glance!!.w)
+        // 再大也不會超過側邊的空間（不蓋到按鈕）：寬度上限 = maxScale 時的寬度
+        val max = WheelSideLogic.sideLayout(560f, 400f, 8, true, 600f, 852f, big.maxScale)
+        assertEquals(max.glance!!.w, big.glance!!.w, 0.01f)
+        assertEquals(100, PetConfig().glanceScale)
+        assertEquals(130, PetConfig(glanceScale = 130).toMap()["glanceScale"])
     }
 
     @Test fun hideOnShotSetting() {

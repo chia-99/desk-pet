@@ -51,28 +51,14 @@ object ReportLogic {
     /** 右邊的小字：還有 N 天／明天交／今天交／過期 N 天／完成 */
     fun dueText(r: Report, today: LocalDate): String {
         if (r.complete) return "完成"
-        val n = daysLeft(r, today)
-        return when {
-            n < 0 -> "過期 ${-n} 天"
-            n == 0L -> "今天交"
-            n == 1L -> "明天交"
-            else -> "還有 $n 天"
-        }
+        return DateText.of(r.due, today)
     }
 
-    /** 繳交日：「週四 12/24」 */
-    fun dayText(d: LocalDate) = "週${Timetable.DAY_NAMES[d.dayOfWeek.value - 1]} ${d.monthValue}/${d.dayOfMonth}"
+    /** 繳交日：「12/24（四）」 */
+    fun dayText(d: LocalDate) = DateText.day(d)
 
-    /** 提醒的一句話：「📑 自然 植物觀察報告 還有 3 天（週四交）」 */
-    fun remindLine(r: Report, today: LocalDate): String {
-        val n = daysLeft(r, today)
-        return "📑 ${r.label()} " + when {
-            n < 0 -> "已經過期 ${-n} 天"
-            n == 0L -> "今天要交"
-            n == 1L -> "明天要交"
-            else -> "還有 $n 天（週${Timetable.DAY_NAMES[r.due.dayOfWeek.value - 1]}交）"
-        }
-    }
+    /** 提醒的一句話：「📑 自然 植物觀察報告 12/24（四）· 還有 3 天」 */
+    fun remindLine(r: Report, today: LocalDate): String = "📑 ${r.label()} ${DateText.of(r.due, today)}"
 
     /** 今天早上要提醒的：還沒完成、剛好剩 3 天、1 天或今天交 */
     fun morningLines(list: List<Report>, today: LocalDate): List<String> =

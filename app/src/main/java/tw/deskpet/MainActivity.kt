@@ -615,7 +615,11 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         } else Hint("關掉的話，收起寵物後看不到把手，但提醒、睡覺提醒照樣會跳出來；要全部關掉按主頁的「完全關閉」。")
     }
     Group("輪盤旁邊") {
-        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，另一邊顯示便利貼、今天接下來的提醒、還沒交的作業和報告；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，側邊顯示便利貼、今天接下來的提醒、還沒交的作業和報告、30 天內的倒數日；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        if (cfg.wheelGlance) {
+            IntSlider("重點卡大小", cfg.glanceScale, 80..150, "%", step = 10) { update(cfg.copy(glanceScale = it)) }
+            Hint("也可以點開輪盤後，拖重點卡角落的 ◢ 直接調；最大只到輪盤按鈕旁邊")
+        }
         SwitchRow("滑過課表時預覽", cfg.ttPeek, "手指滑到輪盤的「課表」上，另一邊顯示今天的課") { update(cfg.copy(ttPeek = it)) }
         if (cfg.ttPeek) IntSlider("課表預覽停留", cfg.ttPeekSec, 1..5, " 秒") { update(cfg.copy(ttPeekSec = it)) }
         SwitchRow("課表旁的 ✏️ 編輯鈕", cfg.ttEditBtn, "課表按鈕內側的小 ✏️，滑上去放開就是編輯課表") { update(cfg.copy(ttEditBtn = it)) }
