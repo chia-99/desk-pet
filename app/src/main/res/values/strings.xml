@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">桌寵</string>
     <string name="a11y_name">桌寵：打字時避開鍵盤</string>
-    <string name="a11y_desc">只用來偵測鍵盤出現的位置和是否正在打字，讓桌寵跳到不會擋住輸入的地方並播放打字動畫。不會讀取、儲存或傳送你輸入的任何文字。</string>
+    <string name="a11y_desc">只用來偵測鍵盤出現的位置和是否正在打字，讓桌寵跳到不會擋住輸入的地方並播放打字動畫；也會注意「音量下」鍵，按截圖組合鍵時先把桌寵藏起來，不會被截進去。不會讀取、儲存或傳送你輸入的任何文字。</string>
 </resources>

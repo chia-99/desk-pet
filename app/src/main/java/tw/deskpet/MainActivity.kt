@@ -615,7 +615,11 @@ private fun MenuPage(cfg: PetConfig, update: (PetConfig) -> Unit) {
         } else Hint("關掉的話，收起寵物後看不到把手，但提醒、睡覺提醒照樣會跳出來；要全部關掉按主頁的「完全關閉」。")
     }
     Group("輪盤旁邊") {
-        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，另一邊顯示便利貼、今天接下來的提醒、還沒交的作業和報告；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        SwitchRow("顯示重點卡", cfg.wheelGlance, "輪盤打開時，側邊顯示便利貼、今天接下來的提醒、還沒交的作業和報告、30 天內的倒數日；點一下打開記事那一頁") { update(cfg.copy(wheelGlance = it)) }
+        if (cfg.wheelGlance) {
+            IntSlider("重點卡大小", cfg.glanceScale, 80..150, "%", step = 10) { update(cfg.copy(glanceScale = it)) }
+            Hint("也可以點開輪盤後，拖重點卡角落的 ◢ 直接調；最大只到輪盤按鈕旁邊")
+        }
         SwitchRow("滑過課表時預覽", cfg.ttPeek, "手指滑到輪盤的「課表」上，另一邊顯示今天的課") { update(cfg.copy(ttPeek = it)) }
         if (cfg.ttPeek) IntSlider("課表預覽停留", cfg.ttPeekSec, 1..5, " 秒") { update(cfg.copy(ttPeekSec = it)) }
         SwitchRow("課表旁的 ✏️ 編輯鈕", cfg.ttEditBtn, "課表按鈕內側的小 ✏️，滑上去放開就是編輯課表") { update(cfg.copy(ttEditBtn = it)) }
@@ -666,6 +670,10 @@ private fun KeyboardPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Bo
         SwitchRow("打字動畫", cfg.typeAnim, "你打字時牠跟著敲鍵盤，打越快敲越快") { update(cfg.copy(typeAnim = it)) }
         SwitchRow("思考動畫", cfg.thinkAnim, "停下來時抬頭托腮、冒思考泡泡") { update(cfg.copy(thinkAnim = it)) }
     }
+    Group("截圖") {
+        SwitchRow("📸 截圖時自動隱身", cfg.hideOnShot, "按電源＋音量下截圖時，桌寵、把手、輪盤會先藏起來，截圖裡不會有牠，1.5 秒後再出現。用快捷設定或手勢截圖時偵測不到") { update(cfg.copy(hideOnShot = it)) }
+        A11yStatus(a11yOn, openA11y)
+    }
     Group("點擊") {
         SwitchRow("打字時點擊穿透", cfg.typePass, "點到寵物會直接點到底下的 App，不會擋到按鈕或訊息") { update(cfg.copy(typePass = it)) }
     }
@@ -673,9 +681,9 @@ private fun KeyboardPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Bo
 
 @Composable
 private fun A11yStatus(on: Boolean, open: () -> Unit) {
-    if (on) Hint("✅ 無障礙服務已開啟（只偵測鍵盤位置和全螢幕，不讀取文字）")
+    if (on) Hint("✅ 無障礙服務已開啟（只偵測鍵盤位置、全螢幕和截圖按鍵，不讀取文字）")
     else {
-        Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤位置和是否全螢幕，不會讀取你打的字。")
+        Hint("需要打開「無障礙 → 桌寵：打字時避開鍵盤」。只用來知道鍵盤位置、是否全螢幕和截圖按鍵，不會讀取你打的字。")
         PxOutlinedButton(onClick = open) { Text("前往無障礙設定") }
     }
 }
@@ -732,7 +740,7 @@ private fun AutoPage(cfg: PetConfig, update: (PetConfig) -> Unit, a11yOn: Boolea
         if (cfg.hwEve) TimeRow("晚上幾點", cfg.hwEveAt) { update(cfg.copy(hwEveAt = it)) }
         SwitchRow("📚 當天早上提醒作業", cfg.hwMorn, "提醒今天要交的（還有過期沒交的）") { update(cfg.copy(hwMorn = it)) }
         if (cfg.hwMorn) TimeRow("早上幾點", cfg.hwMornAt) { update(cfg.copy(hwMornAt = it)) }
-        SwitchRow("📑 報告快到期提醒", cfg.reportRemind, "交報告前 3 天、前 1 天和當天早上（用上面「早上幾點」的時間），提醒還剩幾天、做到哪一步") { update(cfg.copy(reportRemind = it)) }
+        SwitchRow("📑 報告快到期提醒", cfg.reportRemind, "交報告前 3 天、前 1 天和當天早上（用上面「早上幾點」的時間），提醒還剩幾天") { update(cfg.copy(reportRemind = it)) }
         Hint("上課前的提醒也會多一句「📚 要交：…」。")
         var showTimes by remember { mutableStateOf(false) }
         PxTextButton(onClick = { showTimes = !showTimes }) { Text(if (showTimes) "收起每節時間 ▲" else "每節開始時間 ▼") }

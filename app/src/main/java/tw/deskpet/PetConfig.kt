@@ -75,6 +75,8 @@ data class PetConfig(
     val ttPeek: Boolean = true,       // 滑過「課表」時預覽今天的課
     val ttEditBtn: Boolean = true,    // 課表按鈕內側的 ✏️ 編輯鈕
     val reportRemind: Boolean = true, // 報告：前 3 天、前 1 天、當天早上提醒
+    val hideOnShot: Boolean = true,   // 按截圖組合鍵時先藏起來（要開無障礙服務）
+    val glanceScale: Int = 100,       // 輪盤重點卡大小 %（80～150）
     // 鍵盤模式
     val typingDodge: Boolean = true,
     val kbRight: Boolean = true,
@@ -183,7 +185,7 @@ data class PetConfig(
         "tap" to tap, "doubleTap" to doubleTap, "longPress" to longPress, "canDrag" to canDrag,
         "standbyAlpha" to standbyAlpha, "wakeDouble" to wakeDouble,
         "autoStandby" to autoStandby,
-        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit, "wheelGlance" to wheelGlance, "ttPeekSec" to ttPeekSec, "ttPeek" to ttPeek, "ttEditBtn" to ttEditBtn, "reportRemind" to reportRemind,
+        "menu" to menu, "menuKnown" to menuKnown, "zoneRight" to zoneRight, "zonePos" to zonePos, "zoneSize" to zoneSize, "wheelHit" to wheelHit, "wheelGlance" to wheelGlance, "ttPeekSec" to ttPeekSec, "ttPeek" to ttPeek, "ttEditBtn" to ttEditBtn, "reportRemind" to reportRemind, "hideOnShot" to hideOnShot, "glanceScale" to glanceScale,
         "typingDodge" to typingDodge, "kbRight" to kbRight, "kbScale" to kbScale, "typeAnim" to typeAnim, "thinkAnim" to thinkAnim,
         "typePass" to typePass, "torchLevel" to torchLevel, "torchRemind" to torchRemind,
         "mqText" to mqText, "mqColor" to mqColor, "mqBg" to mqBg, "mqSpeed" to mqSpeed, "mqFx" to mqFx, "mqRecent" to mqRecent,
@@ -237,7 +239,7 @@ data class PetConfig(
                 menu = get("menu"),
                 // v1.2 以前沒有這個欄位：當時只有前 7 個功能
                 menuKnown = if (all.containsKey("menu") && !all.containsKey("menuKnown")) LEGACY_MENU else get("menuKnown"),
-                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"), wheelHit = get("wheelHit"), wheelGlance = get("wheelGlance"), ttPeekSec = get("ttPeekSec"), ttPeek = get("ttPeek"), ttEditBtn = get("ttEditBtn"), reportRemind = get("reportRemind"),
+                zoneRight = get("zoneRight"), zonePos = get("zonePos"), zoneSize = get("zoneSize"), wheelHit = get("wheelHit"), wheelGlance = get("wheelGlance"), ttPeekSec = get("ttPeekSec"), ttPeek = get("ttPeek"), ttEditBtn = get("ttEditBtn"), reportRemind = get("reportRemind"), hideOnShot = get("hideOnShot"), glanceScale = get("glanceScale"),
                 typingDodge = get("typingDodge"), kbRight = get("kbRight"), kbScale = get("kbScale"), typeAnim = get("typeAnim"), thinkAnim = get("thinkAnim"),
                 typePass = get("typePass"), torchLevel = get("torchLevel"), torchRemind = get("torchRemind"),
                 mqText = get("mqText"), mqColor = get("mqColor"), mqBg = get("mqBg"), mqSpeed = get("mqSpeed"), mqFx = get("mqFx"), mqRecent = get("mqRecent"),

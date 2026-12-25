@@ -144,7 +144,10 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
 
     override fun onCreate() {
         super.onCreate()
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val hwm = HidingWindowManager(getSystemService(WINDOW_SERVICE) as WindowManager)
+        wm = hwm
+        // 截圖時隱身：按下音量下（截圖組合鍵）就把所有懸浮視窗變透明
+        ShotGuard.listener = { h -> if (!h || cfg.hideOnShot) hwm.setHidden(h) }
         prefs = PetConfig.prefs(this)
         cfg = PetConfig.load(prefs)
         custom = PetPainter.loadCustom(this)
@@ -189,6 +192,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
     }
 
     override fun onDestroy() {
+        ShotGuard.listener = null; ShotGuard.reset()
         Choreographer.getInstance().removeFrameCallback(this)
         main.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(this)
@@ -1102,7 +1106,7 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
         val nowMs = System.currentTimeMillis()
         val midnight = now.toLocalDate().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val rs = PetData.reminders.map { r -> (DateMath.nextFire(r, nowMs) ?: r.at) to r.text }
-        return WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, rs, PetData.homework, now.toLocalDate(), nowMs, midnight, PetData.reports)
+        return WheelSideLogic.glance(PetData.notes, PetData.pinnedNote, rs, PetData.homework, now.toLocalDate(), nowMs, midnight, PetData.reports, PetData.countdowns)
     }
 
     /** pet = null：從側邊把手打開（寵物收起來時） */
@@ -1148,12 +1152,16 @@ class PetService : Service(), SharedPreferences.OnSharedPreferenceChangeListener
                         items, pcx.dp, pcy.dp, fanLeft, wheelHover.value, dk, glance, wheelPeek.value, wheelEdit.value, weekday(), nowMin(),
                         onGlance = { tab -> closeWheel(); openPanel(MenuItem.MEMO, tab = tab) },
                         onEdit = { closeWheel(); openPanel(MenuItem.TIMETABLE, ttEdit = true) },
+                        scale = cfg.glanceScale / 100f,
+                        // 用點的打開才能拖 ◢ 調大小（滑選時手指正在選功能）
+                        onScale = if (live) null else { v -> cfg.copy(glanceScale = Math.round(v * 100).coerceIn(80, 150)).save(prefs) },
                     )
                 }
             }
         }
-        // 滑過去選時手指還在寵物視窗上，輪盤視窗不接收觸控
-        val lp = overlayParams(touchable = !live).apply {
+        // 輪盤視窗一律可觸控：Android 12 以後「不接收觸控」的懸浮視窗會被系統壓成 80% 不透明，整個輪盤會透出後面的字。
+        // 滑過去選的時候手指從寵物（或把手）視窗按下去，整個手勢都還是送到那個視窗，不會被輪盤搶走。
+        val lp = overlayParams(touchable = true).apply {
             width = WindowManager.LayoutParams.MATCH_PARENT; height = WindowManager.LayoutParams.MATCH_PARENT
         }
         wm.addView(v, lp)

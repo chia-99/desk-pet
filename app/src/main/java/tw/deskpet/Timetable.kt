@@ -91,6 +91,19 @@ object SwingCards {
     fun clip(s: String, max: Int = 11) = if (s.length <= max) s else s.take(max - 1) + "…"
 }
 
+/** 全 App 統一的日期寫法：「12/25（五）· 還有 3 天」 */
+object DateText {
+    /** 「12/25（五）」 */
+    fun day(d: java.time.LocalDate) = "${d.monthValue}/${d.dayOfMonth}（${Timetable.DAY_NAMES[d.dayOfWeek.value - 1]}）"
+    /** 「今天」「還有 3 天」「過期 2 天」 */
+    fun left(d: java.time.LocalDate, today: java.time.LocalDate, past: String = "過期"): String {
+        val n = java.time.temporal.ChronoUnit.DAYS.between(today, d)
+        return when { n < 0 -> "$past ${-n} 天"; n == 0L -> "今天"; else -> "還有 $n 天" }
+    }
+    /** 「12/25（五）· 還有 3 天」 */
+    fun of(d: java.time.LocalDate, today: java.time.LocalDate, past: String = "過期") = "${day(d)}· ${left(d, today, past)}"
+}
+
 object Timestamps {
     fun hhmm(ms: Long): String {
         val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime()

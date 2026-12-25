@@ -72,25 +72,19 @@ object HomeworkLogic {
     /** 清單右邊的小字：過期 N 天／今天／明天／週四 12/23 */
     fun dueText(h: Homework, today: LocalDate): String {
         if (h.done != null) return "完成"
-        val n = java.time.temporal.ChronoUnit.DAYS.between(today, h.due)
-        return when {
-            n < 0 -> "過期 ${-n} 天"
-            n == 0L -> "今天"
-            n == 1L -> "明天 ${h.due.monthValue}/${h.due.dayOfMonth}"
-            else -> "週${Timetable.DAY_NAMES[h.due.dayOfWeek.value - 1]} ${h.due.monthValue}/${h.due.dayOfMonth}"
-        }
+        return DateText.of(h.due, today)
     }
 
     /** 前一天晚上：明天要交什麼；沒有就 null */
     fun eveningLine(list: List<Homework>, today: LocalDate): String? {
         val hw = dueOn(list, today.plusDays(1)).ifEmpty { return null }
-        return "📚 明天要交：\n" + hw.joinToString("\n") { it.label() }
+        return "📚 明天 ${DateText.day(today.plusDays(1))} 要交：\n" + hw.joinToString("\n") { it.label() }
     }
 
     /** 當天早上：今天要交什麼（加上過期沒交的） */
     fun morningLine(list: List<Homework>, today: LocalDate): String? {
         val hw = list.filter { it.done == null && !it.due.isAfter(today) }.ifEmpty { return null }
-        return "📚 今天要交：\n" + hw.joinToString("\n") { it.label() + if (it.due.isBefore(today)) "（過期了！）" else "" }
+        return "📚 今天 ${DateText.day(today)} 要交：\n" + hw.joinToString("\n") { it.label() + if (it.due.isBefore(today)) "　${DateText.of(it.due, today)}" else "" }
     }
 
     /** 上課前提醒多加一句：這堂課今天要交的 */

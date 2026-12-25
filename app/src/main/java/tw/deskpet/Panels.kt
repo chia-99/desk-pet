@@ -199,8 +199,8 @@ fun ColumnScope.ReportTab(host: PanelHost, today: LocalDate = remember { LocalDa
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("繳交", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 2.dp))
-        Chip("下週 ${week.monthValue}/${week.dayOfMonth}", mode == 0) { mode = 0 }
-        if (inTable) Chip("第 $nth 次上課 ${nthDate.monthValue}/${nthDate.dayOfMonth}", mode == 1) { mode = 1 }
+        Chip("下週 ${DateText.day(week)}", mode == 0) { mode = 0 }
+        if (inTable) Chip("第 $nth 次上課 ${DateText.day(nthDate)}", mode == 1) { mode = 1 }
         Chip("選日期", mode == 2) { mode = 2 }
     }
     if (mode == 1) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +215,7 @@ fun ColumnScope.ReportTab(host: PanelHost, today: LocalDate = remember { LocalDa
     PxButton(onClick = {
         val due = when (mode) { 1 -> nthDate; 2 -> HomeworkLogic.pickDue(2, today, week, month, dayOfMonth); else -> week }
         PetData.addReport(ctx, Report(System.currentTimeMillis(), course, title.trim(), due))
-        host.cheer(); host.say("報告加油！${ReportLogic.dayText(due)} 交")
+        host.cheer(); host.say("報告加油！${DateText.of(due, today)}")
         title = ""
     }, enabled = title.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("加入") }
     val list = ReportLogic.sorted(PetData.reports.toList(), today)
@@ -235,14 +235,16 @@ fun ReportRow(r: Report, today: LocalDate, onComplete: () -> Unit = {}) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth().clickable { toggle() }, verticalAlignment = Alignment.CenterVertically) {
         PxCheck(r.complete, { toggle() }, modifier = Modifier.size(36.dp))
-        Text(
-            r.label(), Modifier.weight(1f), fontSize = 13.sp, maxLines = 2,
-            fontWeight = if (r.complete) FontWeight.Normal else FontWeight.Bold,
-            color = when { r.complete -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
-            textDecoration = if (r.complete) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-        )
-        Text(if (r.complete || late) ReportLogic.dueText(r, today) else ReportLogic.dueText(r, today) + " · " + ReportLogic.dayText(r.due),
-            fontSize = 11.sp, color = if (late) red else Muted)
+        // 題目在上、日期在下（「12/25（五）· 還有 3 天」），題目不會被日期擠到
+        Column(Modifier.weight(1f)) {
+            Text(
+                r.label(), fontSize = 13.sp, maxLines = 2,
+                fontWeight = if (r.complete) FontWeight.Normal else FontWeight.Bold,
+                color = when { r.complete -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
+                textDecoration = if (r.complete) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+            )
+            Text(ReportLogic.dueText(r, today), fontSize = 11.sp, color = if (late) red else Muted)
+        }
         Text("✕", color = Muted, modifier = Modifier.clickable { PetData.removeReport(ctx, r) }.padding(6.dp))
     }
 }
@@ -271,7 +273,7 @@ fun ColumnScope.HomeworkTab(host: PanelHost, today: LocalDate = remember { Local
     if (subjects.isEmpty()) Text("在課表填好課，這裡就能直接選科目、自動算下次上課。", fontSize = 11.sp, color = Muted)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("繳交", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 2.dp))
-        if (inTable) Chip("下次上課 ${nextDate.monthValue}/${nextDate.dayOfMonth}", mode == 0) { mode = 0 }
+        if (inTable) Chip("下次上課 ${DateText.day(nextDate)}", mode == 0) { mode = 0 }
         Chip("明天", mode == 1) { mode = 1 }
         Chip("選日期", mode == 2) { mode = 2 }
     }
@@ -556,7 +558,7 @@ fun ColumnScope.CountdownPanel(host: PanelHost) {
         val date = if (d.isBefore(today)) d.plusYears(1) else d
         val c = Countdown(System.currentTimeMillis(), name.trim(), date, yearly)
         PetData.addCountdown(ctx, c)
-        host.say("${c.name}還有 ${DateMath.daysLeft(c, today)} 天！")
+        host.say("${c.name}：${DateText.of(today.plusDays(DateMath.daysLeft(c, today)), today)}！")
         name = ""
     }, enabled = name.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("加入") }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -566,7 +568,7 @@ fun ColumnScope.CountdownPanel(host: PanelHost) {
     Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
         PetData.countdowns.sortedBy { DateMath.daysLeft(it, today) }.forEach { c ->
             val left = DateMath.daysLeft(c, today)
-            ListRow(c.name + if (c.yearly) " 🔁" else "", if (left == 0L) "就是今天！" else if (left > 0) "還有 $left 天" else "已過") {
+            ListRow(c.name + if (c.yearly) " 🔁" else "", DateText.of(today.plusDays(left), today, past = "已過") + if (left == 0L) " 🎉" else "") {
                 PetData.removeCountdown(ctx, c)
             }
         }
@@ -756,12 +758,14 @@ private fun HomeworkRow(h: Homework, today: LocalDate, showCourse: Boolean) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth().clickable { PetData.toggleHomework(ctx, h) }, verticalAlignment = Alignment.CenterVertically) {
         PxCheck(done, { PetData.toggleHomework(ctx, h) }, modifier = Modifier.size(36.dp))
-        Text(
-            if (showCourse) h.label() else h.text, Modifier.weight(1f), fontSize = 13.sp, maxLines = 2,
-            color = when { done -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
-            textDecoration = if (done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-        )
-        Text(HomeworkLogic.dueText(h, today), fontSize = 11.sp, color = if (late) red else Muted)
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (showCourse) h.label() else h.text, fontSize = 13.sp, maxLines = 2,
+                color = when { done -> Muted; late -> red; else -> MaterialTheme.colorScheme.onSurface },
+                textDecoration = if (done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+            )
+            Text(HomeworkLogic.dueText(h, today), fontSize = 11.sp, color = if (late) red else Muted)
+        }
         Text("✕", color = Muted, modifier = Modifier.clip(CircleShape).clickable { PetData.removeHomework(ctx, h) }.padding(6.dp))
     }
 }
@@ -816,7 +820,7 @@ private fun ColumnScope.HomeworkEditor(course: String, days: Int, today: LocalDa
     PxField(text, { text = it }, placeholder = { Text("例如：習作 p.32") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
         Text("繳交", fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp))
-        Chip("下次上課 ${nextDate.monthValue}/${nextDate.dayOfMonth}", mode == 0) { mode = 0 }
+        Chip("下次上課 ${DateText.day(nextDate)}", mode == 0) { mode = 0 }
         Chip("明天", mode == 1) { mode = 1 }
         Chip("選日期", mode == 2) { mode = 2 }
     }
